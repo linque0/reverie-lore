@@ -1,0 +1,458 @@
+# 空想书典 · 设定（Obsidian 插件）
+
+> 插件 id：`reverie-lore` ｜ 版本：`1.0.0` ｜ 最低 Obsidian：`1.6.0` ｜ `isDesktopOnly: false`
+> 工程目录：`F:\deepseek workplace\obsidian-plugin\`（已独立于 `novel-studio` 桌面端工程；不修改 Electron 桌面端，不跨目录 import 桌面端代码）
+
+## 一、项目定位
+
+把空想书典桌面版的「设定界面」带到 Obsidian，在 Obsidian 里复现同一套设定工作流与交互习惯（节点大纲 / 阅读视图 / 层级导图三视图、目录树、搜索、五档权重、标签面板、关联关系、双链引用、图片与 Markdown 导入、撤销重做），同时利用 Obsidian 的原生能力（Markdown 笔记、双链、附件、主题、反向链接）。
+
+**核心原则**
+
+- **Markdown 笔记为真源**：设定文件夹（默认 `设定`）下的 `.md` 就是数据本体，不另建封闭数据库；现有 `设定/*.md` 无需迁移即可读取。节点树来自 Markdown 的嵌套列表（默认 2 空格层级，Tab 按 4 列展开），未修改的节点原样保留，不会重排或改写。
+- **插件 `data.json` 只存 Markdown 无法唯一表达的信息**：标签、显式权重、领域分类、关联关系、图片 UI 状态、文档标题模式与界面状态。位置见[第七节](#七datajson-数据说明与备份冲突保护)。
+- **交互对齐桌面版**：领域规则、快捷键、三视图结构、浮层联动尽量沿用空想书典。
+- **独立交付**：只交付插件构建产物与安装脚本，不修改桌面端；不直接改动任何真实 Obsidian 库。
+
+**明确不包含**
+
+- 原版「关系星系」（视觉导图中的 3D 轨道关系星图）——视觉导图只实现「层级导图」。
+- 「恍然梦」AI。
+- 空想书典的书架 / 正文 / 人物模块本体；人物等跨模块对象映射为仓库中任意 Markdown 笔记（如 `人物/某角色.md`），可作为关系端点与双链目标。
+
+## 二、验证状态（请先读）
+
+本仓库**尚未在真实 Obsidian 中完成端到端手工验证**。请把下面「未验证」的条目视为需要在实机确认的事项，不要默认它们已经通过。
+
+**已由自动化测试与静态校验覆盖（需运行 `npm run verify` 得到实际结果）**
+
+- 纯逻辑：Markdown 解析/序列化（含 `tests/fixtures/` 中的浮世、恋爱两篇夹具）、块 ID 与重复块 ID 降级、行内 Markdown ↔ HTML/清洗白名单、双链解析/生成/反向链接、树索引与 Markdown 可表达性不变式（I1–I6）、移动计划、历史快照、权重/分类/标签/关系、搜索与高亮、层级导图布局与折叠、三栏宽度、doc-path 与附件路径清洗。
+- Store 行为（使用 `MemoryVaultAdapter`）：多文档加载、防抖写回与 CAS、首次写入前备份、自身写入回声抑制、外部修改冲突与两种解决、外部 create/delete/rename 迁移、节点删除级联与撤销、标签/权重/关系与块 ID 懒生成、复制/剪切/粘贴、导入/图片附件、embed 解析、`createDocument`、折叠与 UI 状态恢复。
+- 静态构建产物：`dist/main.js`、`dist/styles.css`、`dist/manifest.json` 的存在性、manifest/package 契约、CommonJS/外部化/语法、CSS 命名与主题变量（`scripts/check-build.mjs`；该脚本只做静态断言，**不能证明插件能在 Obsidian 中加载运行**）。
+
+**尚未验证（必须留待 Obsidian 运行时 / 人工验收）**
+
+- 插件能否在真实 Obsidian 中加载、`ItemView` 是否正常挂载/卸载、`onload` 是否报错；Obsidian CLI 端到端（`plugin:reload`、`dev:errors`、截图、DOM）未执行。
+- `vault.process` 的事件时序与原子性、`metadataCache` 链接解析、`vault.getConfig('attachmentFolderPath')`、块 ID 在列表项/引用/标题上的 Obsidian 语义。
+- `contenteditable` 的光标/选区/IME/快捷键在 Obsidian Electron 中的实际表现；拖拽排序与自动滚动；浮层在真实窗口中的定位。
+- 1000+ 节点笔记（`浮世地域集.md` 约 1031 个节点 / 1036 行）在大纲输入、折叠、搜索、拖拽、导图操作下的实际性能。
+- 亮色 / 暗色 / 自定义主题下的 CSS 变量可用性与视觉外观（含权重徽标、字号、窄屏布局）。
+- `isDesktopOnly: false` 下的 Obsidian 移动端 WebView 行为。
+- 安装脚本在真实库上的写权限、Windows 文件锁/原子替换、Obsidian 退出回写 `community-plugins.json` 的行为（脚本本身只在临时骨架库验证过，见第五节）。
+
+> 本次文档与安装脚本交付没有重新运行 `npm install` / `npm run build` / `npm run verify`（按流程由集成/交付脚本负责）；自动校验是否通过以实际运行输出为准。
+
+## 三、功能清单
+
+> 以下描述的是当前源码实现的功能。涉及真实 Obsidian 渲染、输入法、拖拽、主题与性能的部分见[第二节](#二验证状态请先读)与[第九节](#九已知限制与未验证项)。
+
+### 1. 节点大纲
+
+工作台默认视图（`write`）。核心幕布编辑器，逐行对应 Markdown 列表项 / 标题 / 引用 / 图片行。
+
+- **工具栏**：撤销 / 重做；加粗、斜体、下划线、删除线；字体颜色 8 色与恢复默认颜色；底色 6 色与清除底色；清除格式（保留双链与图片）；导入 MD/TXT；插入图片；新建同级节点 / 子节点；全部折叠 / 全部展开 / 按层级折叠；节点标题级别 0–3；插入双链；条目计数与搜索筛选条。
+- **行交互**：折叠箭头、圆点（单击聚焦分支；按住拖动排序或重挂）、缩进引导线、行内富文本 `contenteditable`（含 IME 组合输入保护）、内嵌图片、权重 chip、标签 chips（点击按标签筛选目录）、关系摘要 chip（悬停浮层、点击打开关系面板）、行尾操作（加子节点 / 节点菜单 / 删除）。
+- **拖拽**：拖动圆点重排或改变父级（落点：前 / 后 / 内部 / 根级末尾），靠近滚动容器边缘自动滚动。
+- **右键菜单**：复制 / 剪切选中文本或节点文本、粘贴为纯文本；行内格式与颜色、清除格式；降级 / 升级、上移 / 下移；复制 / 剪切节点子树、粘贴为同级 / 子节点；插入关系链接（双链）、移除行内链接；设置标签与权重、设置关联关系、打开阅读视图；新建同级 / 子节点、折叠 / 展开、删除节点（可撤销）；撤销 / 重做。目录树与设定集标题也有对应的菜单项。
+- **链接输入**：正文输入 `[[` 或工具栏「链接」打开选择器；可检索设定节点、设定集与仓库任意笔记，也可直接按 Enter 新建设定节点；插入 `[[笔记#^块ID|别名]]` 形式的双链。
+- **搜索筛选**：目录检索有命中时，大纲只保留「命中 + 祖先」并自动展开命中路径、高亮命中词，顶部显示「命中 N / 总数」并提供「清除」；不改写 `ui.folded`。
+- **底部**：当前层级路径（文档标题 › 根 › … › 当前节点）与快捷键提示；未打开设定集 / 无匹配条目 / 暂无节点三种空状态。
+- **渐进渲染**：先渲染 200 行，接近底部自动追加或点「显示更多」，行级使用 `content-visibility: auto`（未做行窗口化；性能需实机确认）。
+- **结构约束**：结构动作必须满足 Markdown 可表达性（标题父级只能是标题、标题子节点不可随意升级、图片节点是叶子等）；不合法的操作会被拒绝并提示，不会写出重开后无法还原的 Markdown。
+
+### 2. 阅读视图
+
+（`detail`）由左侧「同级条目列」与右侧「详情页」组成；保留当前条目，切回大纲后自动定位。
+
+- **同级条目列**：父条目名、同级数量、标签筛选下拉、条目卡（权重图标、标题、叶子摘要、标签、关联数）、新建条目按钮、收起为 40px 细轨。
+- **详情页**：返回、路径上下文、在条目中定位、查看导图；领域分类图标、生效权重徽章（仅非「标准」时显示）、大标题；可点击标签（点击按标签筛选目录）；图片；直属叶子正文；关联关系列表 + 添加；子条目编号列表（含摘要）+ 添加子条目；底部「编辑条目」；`Esc` 返回（浮层打开时先关闭浮层；输入控件聚焦时不触发）。
+
+### 3. 层级导图（视觉导图）
+
+（`map`）**只实现原版的「层级导图」**，不包含关系星系。
+
+- **布局与连线**：单侧 / 双侧排布；肘形 / 贝塞尔曲线连线；按节点规模自动选择初始折叠（≤40 全展开；41–150 自动收敛；>150 展开至 2 级骨架）；>120 可见节点使用紧凑间距。
+- **导航**：滚轮缩放（光标锚定；按住 Ctrl 时步进更大）、拖拽空白画布平移、缩放百分比显示、适应视图、恢复 100% 并居中、聚焦当前条目 / 退出聚焦。
+- **折叠**：按层级折叠 / 展开，与节点大纲共用同一份折叠状态（`ui.folded`）。
+- **卡片编辑**：双击卡片、`Enter` 或 `F2` 进入内联富文本编辑（工具栏：粗 / 斜 / 下划线 / 删除线 / 文字颜色 / 底色 / 清除颜色 / 清除格式 / 完成 / 取消；`Ctrl+Enter` 完成、`Esc` 取消、单独 `Enter` 软换行）。
+- **拖拽重挂**：拖动卡片改变父级或排序（前 / 后 / 内部，带目标高亮）；非法移动会回弹。
+- **边高亮**：悬停 / 选中节点时高亮相关连线。
+- **条目摘要列（Inspector）**：面包屑、权重与标题、标签、直属叶子正文前 3 段、关联关系、子条目列表，以及「查看完整详情 / 在条目中定位 / 添加关联」。
+
+### 4. 标签与权重
+
+- **五档权重**：核心（core）/ 关键（key）/ 标准（standard）/ 点缀（accent）/ 末节（trivial），带几何 SVG 徽标与固定语义色。
+- **派生规则**：条目显式权重优先；否则由绑定标签中权重最高者推导；无有效标签时回退「标准」。
+- **标签面板**：条目权重分段选择（可点「跟随标签」清除显式覆盖）；标签池彩色卡片（点击应用 / 取消，同色由名称 hash 决定）；创建标签并指定权重；修改标签权重（影响所有绑定该标签且未显式覆盖的条目）；超过 9 个标签折叠为「显示全部」；浮层可拖动，点外部 / `Esc` 关闭。
+- 单个节点最多 12 个标签、每个标签最多 20 字；标签池保存在 `data.json` 的 `meta.tagMeta`。
+
+### 5. 关联关系与双链
+
+- **关联关系**：预设类型「位于 / 包含、属于 / 拥有、控制 / 被控制、影响 / 受影响、关联」+ 自定义正向名 / 反向名 + 描述；单向存储、双向展示（`from → to` 显示 `label`，`to` 一侧显示 `reverseLabel || label`）；颜色按标签同名同色，图标按预设（未知类型回落 `link`）；同向同标签同端点去重、禁止自连；端点支持「设定节点 / 设定集 / 仓库任意 Markdown 笔记」。
+- **关系面板**：搜索目标（设定节点 / 设定集 / 仓库笔记）、选择预设或自定义类型与反向名、填写描述、添加；已有关系行可删除；失效目标以「失效」徽标提示。
+- **行内关系展示**：大纲行尾关系摘要 chip（悬停列出关系、点击打开关系面板）；阅读视图 / 引用面板 / 摘要列使用关系行（类型 pill、方向 `→ / ←`、对端标题、描述、失效标记）。
+- **级联与迁移**：删除节点时级联删除以其为端点的关系与节点元数据（可整体撤销）；合并节点时关系改指目标；外部重命名迁移关系端点。
+- **链接与引用面板**（三标签）：
+  - **反向链接**：按节点块 ID 扫描 `[[...#^块ID]]`，列出引用来源路径、摘录与计数；当前节点没有块 ID 时回退到当前设定集的页链反向链接；下方同时列出**出链**（未解析的链接标灰）。
+  - **本页目录**：文档根 / 标题节点，点击展开并定位。
+  - **关系**：当前条目的关联关系，可直接建立关系。
+- **侧边查看（Peek）**：预览设定节点（直属叶子前 3 段 + 子条目）、设定集（根条目列表）、普通笔记（正文前若干行），显示引用数与关系数；可固定预览、继续预览子条目、进入目标（节点 / 设定集 / 笔记）；目标不存在时给出失效提示。
+- **双链**：行内链接由 `[[...]]` 渲染为原子 chip（不可在中间插入光标），支持页链与块引用；未解析链接标灰并在悬停 / 点击时提示；外链仅 `https?` 且在 `window.open(..., '_blank', 'noopener,noreferrer')` 中打开，`javascript:` / `http://file/...` 等显示为不可点击并提示「不支持该链接协议」。
+- 内容渲染走白名单清洗（`strong/em/b/i/u/s/br/span/a/img`，禁止脚本、事件属性、`javascript:`、`data:text/html` 等）；所有 `v-html` 容器统一走点击委托。
+
+### 6. 搜索
+
+- **目录检索**：跨已载入的设定集做多词元 AND 搜索，按相关性排序；命中列表显示标题高亮、路径与标签；`↑ / ↓` 移动命中、`Enter` 选中、`Esc` 清除筛选；命中路径树保留祖先上下文。
+- **大纲筛选**：命中 + 祖先保留，自动展开命中路径，高亮命中词，显示「命中 N / 总数」与「清除」。
+- **标签联动**：点击大纲 / 详情 / 摘要列里的标签按该标签筛选目录。
+- 目录范围切换：「世界设定」（当前设定集）/「全部条目」（全部设定集）。
+
+### 7. 导入与图片
+
+- **导入 MD / TXT**：工具栏选择 `.md` / `.markdown` / `.txt`；支持 UTF-16LE/BE、UTF-8 与 GB18030 回退解码；标题、嵌套列表、引用、图片行、行内格式转为节点。导入固定按 `titleMode: 'none'` 解析（H1 保留为标题节点，不被吞掉）；导入结果不携带元数据与关系；含 heading 时按「保留 heading → 递归降级为列表项并保留标题级别 → 仍不合法则拒绝」落点，不静默丢行。
+- **插入图片**：工具栏选择、粘贴剪贴板图片、把图片拖入大纲；校验扩展名（png / jpg / jpeg / gif / webp / svg / bmp / avif）与大小上限（`settings.maxImageBytes`，默认 10MB）；写入附件目录并插入 `![[文件名]]`；在大纲、阅读视图、导图、摘要列、Peek 中渲染。附件目录解析顺序：`settings.attachmentFolder` → Obsidian 附件配置 → 兜底 `设定/附件`。不自动下载或转存外链图片。
+- **图片宽度 / 显隐**：数据层已支持 `meta.nodes[key].imageUi`（`hidden` / `width`）与 `setNodeImageUi`，但**当前界面没有调宽 / 显隐控件**（阶段 2 增强项）。
+
+### 8. 撤销与重做
+
+- 每篇笔记独立历史（默认 60 步，可在设置页调为 10–200）；文本输入 1.2 秒内合并，结构动作、元数据、关系、链接插入各自成组。
+- **可撤销**：结构编辑（新建 / 拆分 / 移动 / 升级 / 降级 / 删除 / 合并 / 粘贴 / 复制 / 标题级别 / 标题模式转换等）、文本更新、标签 / 权重 / 分类、关系增删改、链接插入与新建链接节点。节点删除时级联清理的元数据与关系可整体恢复；恢复后保留块 ID。
+- **不进入撤销**：全局标签池（创建标签 / 修改标签权重，避免跨文档回滚他人的标签池）、孤数据清理、UI / 折叠 / 滚动状态。
+- **入口**：工具栏、右键菜单、`Ctrl+Z` / `Ctrl+Y`（或 `Ctrl+Shift+Z`）；导图画布聚焦且非编辑态时也支持 `Ctrl+Z` / `Ctrl+Y`。
+
+### 9. 设置
+
+设置页位于「设置 → 第三方插件 → 空想书典 · 设定」，随 `data.json` 的 `settings` 字段保存：
+
+| 设置 | 默认值 | 说明 |
+|---|---|---|
+| 设定文件夹 | `设定` | 设定笔记所在仓库相对文件夹；修改后重新扫描 |
+| 附件文件夹 | 留空 | 导入图片的写入目录；留空跟随 Obsidian 附件配置，未配置时兜底 `设定/附件` |
+| 备份目录 | `backups` | 首次写回某篇笔记前的原文快照目录（相对插件数据目录） |
+| 首次写入前自动备份 | 开 | 关闭后不再生成原文快照；开启时备份失败会中止写入 |
+| Tab 缩进列宽 | `4` | 解析列表缩进时 Tab 停靠的列宽（1–8）；修改后重新解析 |
+| 保留空列表项 | 开 | 空列表项保留为空节点，保证无损往返；修改后重新解析 |
+| 默认视图 | 节点大纲 | `write` / `detail` / `map` |
+| 写回防抖（毫秒） | `350` | 100–5000 |
+| 每篇撤销历史上限 | `60` | 10–200 |
+| 实验性 · 诊断日志 | 关 | 在开发者控制台输出载入 / 重载 / 设置 / 存储概要 |
+| 实验性 · 每次打开都新开标签页 | 关 | 默认已打开工作台时聚焦现有标签页 |
+
+- 设置页还提供「重新载入设定」按钮（先冲刷待写内容，再从磁盘重读）。
+- `data.json` 的 `settings` 中另有 `defaultTreeDirection`（默认 `single`）、`defaultTreeEdgeStyle`（默认 `elbow`）、`maxImageBytes`（默认 10485760）三个字段，**当前设置页未暴露**，可手工编辑 `data.json`（修改前先备份）。
+- 命令面板命令：`打开设定工作台`、`在设定工作台中打开当前设定笔记`、`新建设定节点`、`新建设定集`、`切换视图：节点大纲`、`切换视图：阅读视图`、`切换视图：视觉导图`、`打开/关闭链接与引用`、`重新载入设定`。
+- 其他入口：左侧 Ribbon「打开空想书典 · 设定」；设定文件夹内 `.md` 的文件右键菜单「在设定工作台中打开」。
+
+## 四、与空想书典桌面版的复用关系
+
+插件是独立工程：**不修改桌面端、不从父工程跨目录 import**。对桌面版的复用是「算法与语义移植 + 交互契约对齐」，核心代码以 TypeScript 重写并配有单测。勘察依据见 `docs/reuse-map.md`。
+
+| 桌面版来源 | 插件落点 | 复用方式 |
+|---|---|---|
+| `src/services/lore-weights.js` | `src/core/weights.ts` | 五档权重、标签权重推导、旧 `tagMeta` 兼容（语义移植） |
+| `src/services/lore-move.js` | `src/core/move.ts` | 移动计划（before / after / inside / outdent / lift / sink / swap / root、循环检测） |
+| `src/services/lore-core.js` | `src/core/tree.ts`、`src/store/history.ts` | 树索引 / 路径 / 后代、历史快照与 1.2 秒合并窗口 |
+| `src/services/lore-search.js` | `src/core/search.ts` | 多词元 AND、打分、祖先保留、高亮区间 |
+| `src/services/lore-tree-layout.js` | `src/core/layout.ts` | 层级导图布局、折叠层级探测、>120 节点紧凑间距 |
+| `src/services/lore-nav-tree.js` | `src/core/nav-tree.ts` | 目录缩进阶梯、引导线、两段式收起 |
+| `lore-layout.js`（`skins/latent/lore/`） | `src/core/lore-layout.ts` | 三栏宽度预算、细轨宽度、键盘调宽步长 |
+| `src/services/tagcolors.js`、`relation-kinds.js` | `src/core/tags.ts`、`src/core/relations.ts` | 同色 hash 色板、关系预设 / 图标 / 反向名 |
+| `lore-kinds.js`（`skins/latent/lore/`） | `src/core/kinds.ts` | 12 类领域分类与名称启发式 |
+| `parseMubuMd` / `formatMubuInline`（`src/services/importers.js`） | `src/core/markdown-parse.ts`、`src/core/markdown-serialize.ts`、`src/core/inline-markdown.ts` | **算法移植 + 重写**：Tab 按 4 列、保留空列表项、`titleMode` 标题模式、块 ID 提取与复用、Markdown 为真源、行内 Markdown ↔ 清洗 HTML |
+| `lore-editor-dom.js` 的光标 / 拆分 / 清除颜色思路 | `src/view/InlineRichText.vue`、`src/core/inline-markdown.ts` | 重写为 DOM ↔ 行内 Markdown、`[[...]]` 原子链接、IME 保护、快捷键与图片导入 |
+| `OIcon.vue`、`LoreWeightIcon.vue`、`LoreRelRows.vue` | `src/view/components/OIcon.vue`、`WeightIcon.vue`、`src/view/RelationRows.vue` | 直接复用 / 小改（扩展关系端点 `node` / `set` / `note`） |
+| `MubuView`、`LoreWorkspace`、`MubuTagPanel`、`LoreRelationPanel`、`LoreTreeMap`、`LoreDetail`、`LoreInspector`、`LoreReferences`、`LorePeek`、`LoreLinkComposer` 等 | `src/view/` 下对应 Vue 组件 | 保留交互契约、键盘/菜单/拖拽语义与 DOM 类名结构，数据层与模板**重写**（不整文件搬运） |
+| 桌面版样式（`data-skin` + 硬编码深色） | `src/styles/theme.css`、`src/styles/main.css` | 不搬运；改为 Obsidian 主题变量与亮/暗令牌映射，不引用外部字体/图片 |
+
+**未复用 / 未移植**
+
+- `src/stores/work.js`（Pinia + Dexie IndexedDB）、`src/stores/ui.js`、`src/services/doublelinks.js`、`graphview.js` —— 与「Markdown 真源 + `data.json`」模型不兼容，数据层与链接解析在 `src/core/wikilinks.ts`、`src/store/lore-store.ts`、`src/store/vault-io.ts` 重写。
+- `LoreGalaxy` 等关系星系组件（3D 轨道星图）—— 明确不在范围。
+- `useLoreRowWindow` 行窗口化 —— 未移植；大纲改为渐进渲染（每次 200 行）+ `content-visibility`，导图使用紧凑布局与初始折叠收敛。
+- `useLoreSort` —— 改写为插件内的指针拖拽引擎（`WriteRow.vue` / `WriteView.vue` / `TreeMap.vue`）。
+
+## 五、安装
+
+> 建议先**完全退出 Obsidian** 再复制或运行安装脚本。插件需要 Obsidian `1.6.0` 及以上；`manifest.json` 声明 `isDesktopOnly: false`，但移动端尚未测试。
+
+### 方式 A：手动复制（3 个文件）
+
+1. 取得构建产物（在 `obsidian-plugin/` 执行 `npm run build` 后位于 `dist/`）：
+   - `dist/main.js`
+   - `dist/styles.css`
+   - `dist/manifest.json`
+2. 在目标库中创建目录：`<vault>/.obsidian/plugins/reverie-lore/`（目录名必须是 `reverie-lore`，与 manifest 的 `id` 一致）。
+3. 只把上面 **3 个文件** 复制进去。不要复制 `*.map`、源码、测试、`node_modules` 或整个 `dist` 目录以外的内容。
+4. 如果目录里已有 `data.json`（旧安装或已使用过），**保留它，不要覆盖**；升级只替换 3 个文件即可。
+5. 重新打开 Obsidian → **设置 → 第三方插件（Community plugins）** → 如处于安全模式/受限模式请先允许社区插件 → 在「已安装插件」中找到「空想书典 · 设定」并打开开关。该开关会在 `<vault>/.obsidian/community-plugins.json` 中写入 `"reverie-lore"`。
+   - 也可以手动把 `"reverie-lore"` 追加到 `<vault>/.obsidian/community-plugins.json` 的数组末尾（保留已有插件），然后重启 Obsidian。
+6. 打开工作台：点击左侧 Ribbon「打开空想书典 · 设定」，或在命令面板执行「打开设定工作台」。
+
+### 方式 B：安装脚本（推荐）
+
+脚本位于 `obsidian-plugin/scripts/install-to-vault.mjs`，Node ESM、零第三方依赖。`--vault` 必须显式传入，脚本不硬编码、不猜测任何库路径。
+
+```bash
+# 以下命令均在 obsidian-plugin/ 目录执行
+
+# 1) 预演：只打印计划，不写任何文件
+node scripts/install-to-vault.mjs --vault "<vault 路径>" --dry-run
+
+# 2) 安装（只复制 3 个文件，不修改 community-plugins.json）
+node scripts/install-to-vault.mjs --vault "<vault 路径>"
+
+# 3) 安装并把 reverie-lore 加入启用列表（先备份 community-plugins.json）
+node scripts/install-to-vault.mjs --vault "<vault 路径>" --enable
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--vault <path>` | **必填**。Obsidian 库根目录（必须包含 `.obsidian` 文件夹） |
+| `--enable` | 复制后把 `reverie-lore` 追加到 `<vault>/.obsidian/community-plugins.json`（保留已有插件与顺序） |
+| `--dry-run` | 预演：打印将要复制 / 备份 / 修改的内容与 SHA-256，不写入任何文件 |
+| `--force` | 跳过「Obsidian 正在运行」检测（会打印风险提示；脚本不会结束 Obsidian 进程） |
+| `--backup-dir <dir>` | 指定备份根目录（默认 `obsidian-plugin/.install-backup`，已在 `.gitignore` 中） |
+| `-h`, `--help` | 显示帮助 |
+
+**脚本会做什么**
+
+- 校验源文件：`dist/main.js`、`dist/styles.css`、`dist/manifest.json` 存在且非空，`manifest.id === 'reverie-lore'`、`version` 有效。
+- 校验目标库：`--vault` 目录存在且包含 `.obsidian`；拒绝 `.obsidian` / `.obsidian/plugins` / 目标目录为符号链接或重解析点（junction）；校验真实路径仍在 `.obsidian/plugins` 下。
+- 检查 Obsidian 进程：Windows 用 `tasklist` 过滤 `Obsidian.exe`，其它平台用 `pgrep -i -x obsidian`；检测到运行则中止并提示先退出（`--force` 可跳过）。**任何情况下都不会结束或启动 Obsidian 进程**。
+- 已有插件目录时：先整目录复制到 `<backup-dir>/<YYYYMMDD-HHmmss>/plugin/reverie-lore/`。
+- 复制：只写 `main.js`、`styles.css`、`manifest.json` 三个文件（临时文件 + rename 替换，失败回退直接复制），逐个做 SHA-256 比对；目标目录里的 `data.json` 与其它已有文件原样保留（脚本会校验 `data.json` 安装前后 hash 不变）。
+- `--enable` 时：
+  - 先把原 `community-plugins.json` 备份为 `<vault>/.obsidian/community-plugins.json.bak`（若 `.bak` 已存在，则另写 `community-plugins.json.<时间戳>.bak`，不覆盖旧备份），并在备份目录内保留一份 `community-plugins.json.bak`；
+  - 保留原数组顺序，在末尾追加 `reverie-lore`；保留原文件的缩进风格、换行风格与末尾换行；原子写入后重新解析校验（原有项顺序与数量、目标 id 只出现一次），失败则恢复原内容；
+  - 若 `community-plugins.json` 已包含 `reverie-lore`：不重写、不再生成 `.bak`；
+  - 若 `community-plugins.json` 不存在：新建为 `["reverie-lore"]`。
+- 不读写任何笔记（`设定/*.md`），不修改 `.obsidian` 的其它配置。
+
+**备份目录结构**
+
+```text
+obsidian-plugin/.install-backup/<YYYYMMDD-HHmmss>/
+  plugin/reverie-lore/        # 旧插件目录完整副本（仅当已存在旧安装；含旧 data.json / backups 等）
+  community-plugins.json.bak  # 旧启用列表（仅当 --enable 且需要修改时）
+```
+
+**恢复旧版本**
+
+- 把 `<backup-dir>/<时间戳>/plugin/reverie-lore/` 中的旧 `main.js`、`styles.css`、`manifest.json` 复制回 `<vault>/.obsidian/plugins/reverie-lore/`。备份目录里有旧 `data.json`；若要回滚元数据可一并复制，否则保留当前 `data.json`。
+- 把 `<vault>/.obsidian/community-plugins.json.bak`（或脚本提示的带时间戳 `.bak`）复制回 `<vault>/.obsidian/community-plugins.json`。
+
+**安装脚本验证情况**
+
+- 已在 `obsidian-plugin/.tmp-install-test/` 的**临时骨架库**中验证（验证后已清理）：`--help` / 参数错误 / 缺失 `--vault`；`--dry-run` 不写文件；全新安装与 SHA-256 一致；`--enable`（原 2-space / LF / 无末尾换行格式保留、已有插件顺序保留、`.bak` 生成、`.bak` 已存在时不覆盖）；旧安装目录备份与旧文件恢复；`data.json`、自定义文件、笔记与 `.obsidian/app.json` 保持不变；重复执行 `--enable` 不重写；缺失 / 非法 `community-plugins.json`；manifest id 不匹配拒绝；目标目录为 junction 时拒绝；Obsidian 运行检测中止（配合 `--force` 跳过）。
+- **未在真实库上验证**：真实库写权限、Obsidian 退出回写 `community-plugins.json`、Windows 文件锁与原子 rename 的极端情况仍需实机确认。
+
+## 六、开发命令
+
+> 所有命令在 `obsidian-plugin/` 目录执行。Node 版本要求 `>= 22.12.0`（见 `package.json` 的 `engines`）。
+
+| 命令 | 作用 |
+|---|---|
+| `npm install` | 安装依赖（首次生成/更新 `node_modules`） |
+| `npm run dev` | `vite build --watch`，监听构建到 `dist/` |
+| `npm test` | `vitest run`（`tests/**/*.test.ts`，Node 环境） |
+| `npm run test:watch` | `vitest` 监听模式 |
+| `npm run typecheck` | `vue-tsc --noEmit`（检查 `.ts` + `.vue`，strict） |
+| `npm run build` | `vite build`，产出 `dist/main.js`、`dist/styles.css`、`dist/manifest.json` |
+| `npm run verify` | `npm run test && npm run typecheck && npm run build && node scripts/check-build.mjs`；集成/交付前必须通过 |
+| `node scripts/check-build.mjs` | 对构建产物做静态校验（通常由 `verify` 自动调用） |
+| `node scripts/install-to-vault.mjs --vault <path> [--dry-run] [--enable]` | 安装到库（见第五节） |
+
+- `dist/` 是构建产物，已被 `.gitignore` 忽略；交付/安装前先执行 `npm run build` 或 `npm run verify`。
+- `vite.config.mjs` 的 `build.lib.cssFileName` 固定为 `styles`（产物名必须是 `styles.css`，否则 Obsidian 不会加载）；`obsidian` 等由宿主提供，构建时外部化。
+- **真实笔记回归（只读）**：`tests/markdown.test.ts` 优先读取环境变量 `LORE_TEST_NOTES_DIR` 指向的**临时副本**目录中的 `浮世地域集.md` / `恋爱请在世界毁灭后.md`，否则使用 `tests/fixtures/fushi.md` 与 `lianai.md` 副本；测试只读，不写回真实库。示例：`LORE_TEST_NOTES_DIR=<临时副本目录> npm test`。
+- `scripts/check-build.mjs` 只做静态断言，不能替代真实 Obsidian 中的加载与交互验证。
+
+## 七、data.json 数据说明与备份/冲突保护
+
+### 1. 位置与结构
+
+`data.json` 位于 **`<vault>/.obsidian/plugins/reverie-lore/data.json`**（Obsidian 的插件数据目录，通过 `loadData` / `saveData` 读写），**不会写入仓库笔记目录**。顶层结构：
+
+```json
+{
+  "version": 1,
+  "settings": { "settingsFolder": "设定", "backupEnabled": true, "...": "见设置表" },
+  "meta": {
+    "nodes": {
+      "设定/浮世地域集.md#rl-a1b2c3": { "tags": ["国家"], "weight": "core", "kind": "faction" }
+    },
+    "tagMeta": { "核心势力": { "weight": "key", "createdAt": 1760000000000 } },
+    "relations": [
+      {
+        "id": "rel_a1b2c3d4",
+        "from": { "kind": "node", "docPath": "设定/浮世地域集.md", "blockId": "rl-a1b2c3" },
+        "to": { "kind": "note", "path": "人物/某角色.md" },
+        "label": "控制",
+        "reverseLabel": "被控制",
+        "description": "国家层面的实际掌控者"
+      }
+    ],
+    "docs": { "设定/浮世地域集.md": { "titleMode": "none" } },
+    "orphans": { "nodes": {}, "relations": {}, "docs": {} }
+  },
+  "ui": {
+    "view": "write",
+    "activeDocPath": "设定/浮世地域集.md",
+    "activeBlockId": "rl-a1b2c3",
+    "folded": { "设定/浮世地域集.md": ["b:rl-a1b2c3"] },
+    "widths": { "nav": 220, "list": 300, "detail": 348 }
+  }
+}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `version` | 数据版本，当前为 `1`。缺失或 `null` 按 `1` 处理；**`version > 1` 时插件进入只读错误状态，拒绝覆盖新版本数据** |
+| `settings` | 设置项（见第三节设置表） |
+| `meta.nodes` | 节点元数据，键为 `${docPath}#${blockId}`（`#` 取最后一个分隔）；值含 `tags`（去重、≤12 个、每个 ≤20 字）、`weight`（显式权重，`null`/缺省 = 跟随标签推导）、`kind`（领域分类覆盖）、`imageUi`（图片显隐/宽度）。`heading` 只是兼容缓存，读取时忽略（Markdown 为真源） |
+| `meta.tagMeta` | 标签池：`{ [标签名]: { weight, createdAt } }`；兼容旧格式数字（读取时按 `weight: 'standard'` 升级） |
+| `meta.relations` | 关联关系：`id`（`rel_` + 8 位 base36）、`from` / `to` 端点、`label`、`reverseLabel`、`description`、可选 `color` / `createdAt`。端点三种：`{ kind: 'node', docPath, blockId }`、`{ kind: 'set', docPath }`、`{ kind: 'note', path }`（任意 `.md` 笔记）。单向存储、双向展示 |
+| `meta.docs` | 文档级持久状态：目前保存 `titleMode`（`lone-h1`：首个 H1 作为文档标题不进节点树；`none`：所有 H1 都是节点）。首次载入 `auto` 探测后固化，编辑不会隐式翻转 |
+| `meta.orphans` | 外部删除设定笔记时，把该文档的节点元数据 / 关系 / `docs` 记录移入此处（带 `deletedAt`），便于恢复或后续清理；store 提供 `cleanupOrphanData()` API（当前界面没有对应按钮） |
+| `ui` | 界面状态：当前视图、激活文档/节点（块 ID 或弱键）、目录范围、目录树折叠（`navFold`）、大纲/导图折叠（`folded`，键为 `b:<blockId>` 或弱键 `w:<hash>`）、列宽与列收起、导图方向/连线、检索词、引用面板开关与标签、滚动位置、导图视口、前进/后退栈。按库持久化，重开恢复 |
+
+**补充规则**
+
+- `meta.nodes` 中无法解析的脏条目、端点非法或缺 `id` 的关系会在读取时丢弃并记录告警（显示在状态横幅「解析告警」）。
+- 节点块 ID 写在 Markdown 行尾（`^rl-xxxxxx` 或已有块 ID 如 `^lingneng`），只在需要元数据 / 关系 / 双链端点时懒生成；一行绝不追加第二个块 ID。同一文档内重复块 ID 时，首个保留，后续节点降级为无块 ID 并给出告警。
+- `data.json` 由 `LoreStore` 单写者维护（设置页、命令都经它保存），避免设置写入覆盖 `meta` / `ui`。
+- Markdown 写回只发生在设定文件夹下的 `.md`，以及附件目录的二进制图片与插件目录的 `data.json` / 备份；新建文档路径会清洗非法字符并拒绝 `..` 逃逸。
+
+### 2. 备份
+
+- **首次写回前备份**：每个文档每个会话首次写回 Markdown 前，把磁盘原文快照保存到
+  `<pluginDir>/<backupFolder>/<YYYYMMDD-HHmmss>/<docPath>`
+  （默认 `<vault>/.obsidian/plugins/reverie-lore/backups/<时间戳>/设定/某设定集.md`，保留子目录结构；同一秒同名时追加 `-2` 等后缀）。
+- 由设置项「首次写入前自动备份」控制（默认开启）。**开启时若备份失败，会中止写入并报 `saveError`，不会无备份覆盖原文。**
+- 解决冲突选择「以本地覆盖」时，还会对磁盘当前内容额外备份一次。
+- 备份是纯 Markdown 原文副本，可直接复制回原位恢复；插件不会自动删除它们。
+- `data.json` 本身不做自动轮转备份。升级 / 迁移前建议手动把 `<vault>/.obsidian/plugins/reverie-lore/data.json` 复制到库外；安装脚本与升级操作不会修改或删除 `data.json`。
+
+### 3. 冲突保护与外部修改
+
+- **写入前 CAS 校验**：写回 Markdown 时比对磁盘内容的 hash 与上次读取 / 自身写入时的 `baseHash`；不一致则进入冲突，不自动覆盖。
+- **自身写入回声抑制**：插件写入后记录内容 hash，收到 `modify` 事件时若磁盘内容与自身写入一致则忽略，不会重新解析或重置撤销栈 / UI。
+- **无本地未保存修改时的外部修改**：自动重读并重新解析该文档，保留 `titleMode`，刷新索引 / 搜索 / 反向链接；解析失败时保留旧内存文档并报错，不丢当前视图。
+- **有本地待写或未保存修改时的外部修改**：不覆盖、不静默重载。工作台顶部出现冲突条，提示「`<docPath>` 在外部被修改，本地修改尚未覆盖磁盘」，可选择：
+  - **重新载入磁盘内容**：丢弃该文档本地未写回的修改，读取磁盘并重解析（不修改磁盘）；
+  - **以本地覆盖**：先把磁盘当前内容备份，再以当前磁盘 hash 为基准写入本地内容；若期间又发生变化会重新进入冲突。
+  - 文件在待写期间被外部删除时，同样提示冲突；可选择重载（放弃本地修改）或覆盖（重建文件）。
+- **外部新建 / 删除 / 重命名**（限定在设定文件夹内）：
+  - 新建：读取并解析、加入文档列表、水合并发元数据，不写回；
+  - 删除：把该文档的节点元数据 / 关系 / 文档记录移入 `meta.orphans`，清理对应 UI 状态，不删除标签池；
+  - 重命名：迁移 `meta.nodes` 键前缀、关系端点、`meta.docs`、`meta.orphans`、`ui` 中的路径。**插件不会批量改写正文里的 `[[旧名]]` 链接**（由 Obsidian 的「自动更新内部链接」设置负责）。
+  - 附件目录的 `create / delete / rename` 只触发嵌入解析刷新（防抖约 300ms），不改文档结构。
+- **版本保护**：`data.json` 的 `version` 高于当前插件支持的版本时，store 进入 `error` 只读状态，拒绝写回 Markdown 与保存设置，避免覆盖新版本数据。
+- **安全边界**：只写设定文件夹下的 `.md`（以及附件目录、插件目录的 `data.json` / `backups`）；不写 `.obsidian` 的其它文件、不改其它笔记。渲染内容经过白名单清洗；外部链接只允许 `https?` 并交给 `window.open` 处理，不导入 `electron`。
+
+### 4. 同步建议
+
+`data.json` 在 `.obsidian/plugins/reverie-lore/` 下，**不随 `设定/*.md` 笔记一起被默认同步**。如果使用 Obsidian Sync / 网盘 / Git 多设备使用：
+
+- 要么同时同步 `.obsidian/plugins/reverie-lore/data.json`（注意多端同时编辑可能产生冲突，建议先停用插件或手动合并）；
+- 要么接受标签 / 权重 / 关系 / UI 状态按设备独立，仅共享笔记正文；
+- 无论哪种方式，建议在重要改动前手动备份 `data.json` 与 `backups/`。
+
+## 八、关键快捷键
+
+> 以下按键按 Windows / Linux 书写；代码中接受 `Ctrl` 或 `Meta`（macOS 的 Cmd）的地方，macOS 可用 Cmd 代替 Ctrl。焦点在输入框、`contenteditable` 可编辑区或输入法组合输入（IME）时，全局快捷键会避让。
+
+| 场景 | 快捷键 | 行为 |
+|---|---|---|
+| 工作台 | `Alt+←` / `Alt+→` | 后退 / 前进（焦点不在可编辑区时） |
+| 工作台 | `Esc` | 关闭最上层浮层；无浮层时窄档关闭抽屉；阅读视图返回上一位置 |
+| 节点大纲行内 | `Enter` | 在光标处拆分富文本并新建同级节点（heading 上会新建为首个子节点） |
+| 节点大纲行内 | `Shift+Enter` | 软换行（写入 `<br>`） |
+| 节点大纲行内 | `Tab` / `Shift+Tab` | 降级（成为上一兄弟的子节点）/ 升级 |
+| 节点大纲行内 | `Alt+↑` / `Alt+↓` | 上移 / 下移（同兄弟交换；受标题层级与不变式约束） |
+| 节点大纲行内 | `Ctrl+Enter` | 打开当前条目的阅读视图 |
+| 节点大纲行内 | 行首 `Backspace` | 合并到上一节点；无上一同级时尝试升级（标题 / 图片等不可合并） |
+| 节点大纲行内 | `↑` / `↓` | 光标位于行首 / 行尾时跨行移动 |
+| 节点大纲行内 | `Ctrl+Z` / `Ctrl+Y` 或 `Ctrl+Shift+Z` | 撤销 / 重做（按当前文档历史） |
+| 节点大纲行内 | `Ctrl+B` / `Ctrl+I` / `Ctrl+U` | 加粗 / 斜体 / 下划线 |
+| 节点大纲行内 | 输入 `[[` | 打开双链选择器 |
+| 目录检索框 | `↑` / `↓`、`Enter`、`Esc` | 移动命中、选中、清除筛选 |
+| 链接选择器 | `↑` / `↓`、`Enter`、`Esc` / `Tab` | 选择候选、插入（无精确匹配时新建）、关闭 |
+| 层级导图 | 滚轮 | 以光标为锚点缩放（按住 `Ctrl` 步进更大） |
+| 层级导图 | 拖拽空白画布 | 平移 |
+| 层级导图 | 卡片聚焦后 `Enter` / `F2`；`Space` | 进入内联编辑；选中卡片 |
+| 层级导图编辑中 | `Ctrl+Enter` / `Esc` / `Enter` | 完成 / 取消 / 软换行 |
+| 层级导图画布（非编辑） | `Ctrl+Z` / `Ctrl+Y`（或 `Ctrl+Shift+Z`） | 撤销 / 重做 |
+| 列分隔条（聚焦时） | `←` / `→`、`Shift+←` / `Shift+→`、`Home`、`Enter` / `Space` | 调宽 ±10px / ±40px、复位宽度、收起或展开该列 |
+| 浮层（标签 / 关系 / 链接 / 右键菜单 / Peek） | `Esc` 或点击外部 | 关闭（Peek 可点「固定预览」保持） |
+
+## 九、已知限制与未验证项
+
+**范围限制**
+
+- 不包含原版「关系星系」（3D 轨道星图）；视觉导图只有层级导图。关联关系通过行内 chip、关系面板、阅读视图、引用面板与摘要列呈现。
+- 不包含「恍然梦」AI；不包含书架 / 正文 / 人物模块本体；人物等跨模块对象映射为仓库中任意 Markdown 笔记。
+- 不提供「整篇规范化」按钮；只在节点被编辑时规范化该节点，未修改节点保留原始行。
+- 图片宽度 / 显隐只有数据层（`imageUi` / `setNodeImageUi`），没有界面控件。
+- 行内代码与数学公式不做特殊解析，按字面显示。
+- `http://file/...` 等非 `https?` 外链不会作为可点击链接打开，只提示不支持。
+- 全局标签池（创建标签 / 修改标签权重）不进入单篇文档的撤销历史。
+- 外部重命名笔记时，插件不批量改写正文里的 `[[旧名]]`（依赖 Obsidian 的链接更新设置）。
+- `data.json` 保存在 `.obsidian` 内，默认不随笔记同步，多设备需自行处理同步与冲突。
+
+**尚未在真实 Obsidian 中验证**
+
+- 插件加载、视图挂载/卸载、命令与设置页在真实 Obsidian 中的实际行为；控制台是否零报错。
+- `contenteditable` 的光标/选区/IME/剪切粘贴/快捷键在 Obsidian Electron 中的表现。
+- 拖拽（大纲圆点、目录树、导图卡片）与自动滚动、浮层定位、窄屏抽屉的实际手感。
+- 真实亮色 / 暗色 / 自定义主题下的外观与对比度（包括权重徽标亮色可读性、字体继承、窄屏布局）。
+- 1000+ 节点（`浮世地域集.md` 约 1031 个节点）下的大纲输入 / 折叠 / 搜索 / 拖拽 / 导图性能；当前仅有渐进渲染（200 行 + `content-visibility`）、导图紧凑布局与初始折叠收敛等优化，**实际流畅度需实机确认**。
+- `isDesktopOnly: false` 下的移动端 WebView 行为（未测试）。
+- 安装脚本在真实库上的写权限、Obsidian 退出回写配置、Windows 文件锁与原子替换的极端情况。
+- Obsidian CLI 端到端（`plugin:reload` / `dev:errors` / 截图 / DOM）未执行；环境勘察时 CLI 不可用，需要用户先注册。
+
+**功能上的已知取舍**
+
+- 标题与列表的嵌套受 Markdown 可表达性约束（例如标题节点的父级只能是标题；`#` 标题之后的根级列表会被解析为标题子节点）。插件在结构动作提交前会校验并拒绝不可表达的移动 / 缩进 / 升级，并提示原因。
+- 纯文本 / 粘贴以 `#` 开头的文本到列表目标时，heading 会按落点策略递归降级为列表项（`- # …`）以保留文本与层级，不会静默丢行。
+- 大纲没有虚拟滚动窗口，超长笔记靠渐进渲染与浏览器 `content-visibility`。
+
+## 十、工程结构与参考文档
+
+```text
+obsidian-plugin/
+├─ manifest.json / package.json / tsconfig.json / vite.config.mjs / vitest.config.ts
+├─ src/
+│  ├─ main.ts                 插件入口：视图、Ribbon、命令、文件菜单、设置页、vault 诊断日志
+│  ├─ settings.ts             设置模型、默认值、规范化、设置页工厂
+│  ├─ core/                   纯逻辑（零 Obsidian / Vue / DOM 依赖）
+│  │   ├─ block-id.ts / markdown-parse.ts / markdown-serialize.ts / inline-markdown.ts
+│  │   ├─ tree.ts / move.ts / search.ts / layout.ts / nav-tree.ts / lore-layout.ts / weights.ts / kinds.ts / tags.ts / relations.ts / wikilinks.ts
+│  │   └─ types.ts / contracts.ts / constants.ts / hash.ts / doc-path.ts / media.ts
+│  ├─ store/
+│  │   ├─ lore-store.ts       插件级单例 store：文档树、元数据、关系、UI、历史、动作
+│  │   ├─ vault-io.ts         Obsidian Vault 适配器、防抖写回、CAS、备份、事件
+│  │   ├─ history.ts          历史快照
+│  │   └─ memory-adapter.ts   测试用内存适配器
+│  ├─ view/
+│  │   ├─ LoreView.ts / LoreShell.vue / HeaderBar.vue
+│  │   ├─ NavPane.vue / NavNode.vue / WriteView.vue / WriteRow.vue / WriteToolbar.vue / InlineRichText.vue
+│  │   ├─ DetailList.vue / DetailView.vue / MapView.vue / TreeMap.vue / Inspector.vue
+│  │   ├─ ReferencesPane.vue / PeekPanel.vue / TagPanel.vue / RelationPanel.vue / RelationRows.vue / LinkPicker.vue / ContextMenu.vue
+│  │   ├─ components/ (FloatingLayer / OIcon / WeightIcon) 与 common/ (外链、链接点击、定位)
+│  │   └─ SettingsTab.ts / plugin-services.ts / lore-context.ts
+│  └─ styles/                 theme.css（主题令牌映射）与 main.css（基础/兜底样式）
+├─ scripts/
+│  ├─ check-build.mjs         构建产物静态校验
+│  └─ install-to-vault.mjs    安全安装脚本（本文件第五节）
+├─ tests/                     Vitest 单测与 fixtures（fushi.md / lianai.md）
+└─ docs/
+   ├─ CONTRACTS.md            工程契约：数据模型、接口、持久化安全红线、验收边界
+   ├─ environment.md          环境勘察与安装脚本安全设计
+   └─ reuse-map.md            桌面版复用勘察
+```
+
+- 完整方案：`../docs/08-Obsidian插件_20261225/Obsidian设定插件完整方案_20261225.md`
+- 工程契约（数据模型 / 模块接口 / 安全红线 / 验证边界）：`docs/CONTRACTS.md`
+- 环境与安装约束：`docs/environment.md`；桌面版复用勘察：`docs/reuse-map.md`
+- 使用前请先阅读[第二节 验证状态](#二验证状态请先读)与[第九节 已知限制与未验证项](#九已知限制与未验证项)。

@@ -1,0 +1,195 @@
+/* ============================================================================
+ * 空想书典 · 设定 —— 主题令牌（theme.css）
+ * 由 src/styles/main.css 顶部 @import 引入；只定义 CSS 变量与亮/暗令牌覆盖，不写组件布局。
+ *
+ * 「幻流」工作台主题原则（docs/08-Obsidian插件_20261225 §4/§5.6、CONTRACTS §6.2）：
+ * - 一个主 accent（--interactive-accent），只用于选中、焦点、关键动作与极轻的纸面点染；
+ * - 纸感中性底板：所有表面由 --background-primary / --background-secondary 经 color-mix 派生，
+ *   细线（hairline）分层、低饱和、无古风堆叠与封面式装饰；
+ * - 颜色 / 字号 / 间距 / 边框 / 圆角 / 阴影优先映射 Obsidian 主题变量，自动适配亮/暗与用户主题；
+ * - 不写死深色背景或浅色文字；固定色值只保留：权重徽标（--lw-*，契约要求 + 亮色覆盖）、
+ *   以及组件经 TAG_PALETTE / ENTRY_WEIGHTS 注入的语义色（不在本文件硬编码）。
+ * ========================================================================== */
+
+.rl-root,
+.rl-portal,
+.rl-host {
+  /* --------------------------------------------------------------------------
+   * 契约变量（CONTRACTS §6.2）：保持既有名字与映射；view 只能扩展，不能改名或删除。
+   * ------------------------------------------------------------------------ */
+  --rl-bg: var(--background-primary);
+  --rl-bg-secondary: var(--background-secondary);
+  --rl-bg-hover: var(--background-modifier-hover);
+  --rl-bg-active: var(--background-modifier-active-hover, var(--background-modifier-hover));
+  --rl-border: var(--divider-color, var(--background-modifier-border));
+  --rl-border-strong: var(--background-modifier-border-hover, var(--background-modifier-border));
+  --rl-text: var(--text-normal);
+  --rl-text-muted: var(--text-muted);
+  --rl-text-faint: var(--text-faint);
+  --rl-accent: var(--interactive-accent);
+  --rl-accent-hover: var(--interactive-accent-hover);
+  --rl-on-accent: var(--text-on-accent);
+  --rl-selection: var(--text-selection);
+  --rl-radius-s: var(--radius-s, 4px);
+  --rl-radius-m: var(--radius-m, 8px);
+  --rl-radius-l: var(--radius-l, 12px);
+  --rl-shadow: var(--shadow-s, 0 2px 10px rgba(0, 0, 0, 0.18));
+  --rl-shadow-l: var(--shadow-l, 0 12px 32px rgba(0, 0, 0, 0.26));
+  --rl-font: var(--font-text, var(--font-interface, inherit));
+  --rl-font-mono: var(--font-monospace, ui-monospace, monospace);
+
+  /* --------------------------------------------------------------------------
+   * 字体：界面 chrome 与内容（大纲行 / 正文 / 导图卡片）分离
+   * 说明：--rl-font 为契约映射（text → interface）；--rl-font-ui 供全局界面兜底使用
+   * --font-interface；--rl-font-content 用于 contenteditable 与 v-html 正文，尊重用户正文字体。
+   * ------------------------------------------------------------------------ */
+  --rl-font-ui: var(--font-interface, var(--font-text, inherit));
+  --rl-font-content: var(--font-text, var(--font-interface, inherit));
+  --rl-font-size: var(--font-text-size, var(--font-ui-medium, 16px));
+  --rl-fs-2xs: var(--font-ui-smaller, 11px);
+  --rl-fs-xs: var(--font-ui-small, 12px);
+  --rl-fs-s: var(--font-ui-medium, 14px);
+  --rl-fs-m: var(--font-ui-large, 16px);
+  --rl-lh-tight: var(--line-height-tight, 1.3);
+  --rl-lh: var(--line-height-normal, 1.55);
+  --rl-lh-relaxed: var(--line-height-tall, 1.75);
+  --rl-ink-weight-strong: var(--bold-weight, 700);
+
+  /* --------------------------------------------------------------------------
+   * 间距 / 边框 / 圆角（映射 Obsidian 的 4px 间距刻度与圆角刻度）
+   * ------------------------------------------------------------------------ */
+  --rl-space-1: var(--size-4-1, 4px);
+  --rl-space-2: var(--size-4-2, 8px);
+  --rl-space-3: var(--size-4-3, 12px);
+  --rl-space-4: var(--size-4-4, 16px);
+  --rl-space-5: var(--size-4-5, 20px);
+  --rl-space-6: var(--size-4-6, 24px);
+  --rl-space-8: var(--size-4-8, 32px);
+  --rl-space-10: var(--size-4-10, 40px);
+  --rl-border-width: 1px;
+  --rl-radius-xs: var(--radius-s, 4px);
+  --rl-radius-pill: 999px;
+
+  /* --------------------------------------------------------------------------
+   * 纸感中性底板（全部由主题表面色派生，无固定色值）
+   * paper       = 主底；paper-secondary = 侧栏/页头纸面；
+   * paper-wash  = 内容滚动区顶部的极轻纸边（向 primary 过渡）；
+   * paper-sink  = 略沉一档的凹槽/占位底；paper-raised = 浮起卡片底；
+   * hairline    = 78% 透明度的细线，用于层级分隔而不抢眼。
+   * ------------------------------------------------------------------------ */
+  --rl-paper: var(--background-primary);
+  --rl-paper-secondary: var(--background-secondary);
+  --rl-paper-wash: color-mix(in srgb, var(--background-secondary) 42%, var(--background-primary));
+  --rl-paper-sink: color-mix(in srgb, var(--background-secondary) 62%, var(--background-primary));
+  --rl-paper-raised: color-mix(in srgb, var(--background-primary) 96%, var(--background-secondary));
+  --rl-paper-edge: color-mix(in srgb, var(--background-secondary) 82%, transparent);
+  --rl-hairline: color-mix(in srgb, var(--divider-color, var(--background-modifier-border)) 78%, transparent);
+  --rl-hairline-strong: var(--background-modifier-border-hover, var(--divider-color, var(--background-modifier-border)));
+
+  /* 墨色层级（全部来自 Obsidian 文本变量，不写死浅色字） */
+  --rl-ink: var(--text-normal);
+  --rl-ink-muted: var(--text-muted);
+  --rl-ink-faint: var(--text-faint);
+
+  /* 单一主 accent 的透明度阶梯（派生自 --interactive-accent） */
+  --rl-accent-soft: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
+  --rl-accent-wash: color-mix(in srgb, var(--interactive-accent) 7%, transparent);
+  --rl-accent-line: color-mix(in srgb, var(--interactive-accent) 38%, transparent);
+  --rl-accent-ring: color-mix(in srgb, var(--interactive-accent) 22%, transparent);
+
+  /* 语义色（仅状态/搜索命中；不用于装饰） */
+  --rl-danger: var(--text-error, var(--color-red, #c0392b));
+  --rl-warning: var(--color-orange, var(--color-yellow, #d35400));
+  --rl-success: var(--color-green, #27ae60);
+  --rl-search-hit: color-mix(in srgb, var(--color-yellow, #f2c94c) 62%, transparent);
+  --rl-search-row: color-mix(in srgb, var(--color-yellow, #f2c94c) 13%, transparent);
+  --rl-selection-bg: var(--text-selection, var(--rl-accent-ring));
+  --rl-scrim: var(--background-modifier-cover, rgba(0, 0, 0, 0.42));
+  --rl-focus-ring: 0 0 0 2px var(--rl-accent-ring);
+
+  /* --------------------------------------------------------------------------
+   * 布局尺寸（运行时由 LoreShell / NavNode / TreeMap 内联覆盖；此处提供契约默认值）
+   * ------------------------------------------------------------------------ */
+  --rl-rail-w: 40px;
+  --rl-view-width: 100%;
+  --rl-view-height: 100%;
+  --rl-nav-w: 220px;
+  --rl-list-w: 300px;
+  --rl-detail-w: 348px;
+  --rl-map-inspector-w: 320px;
+  --rl-row-indent: 22px;
+  --rl-nav-indent: 10px;
+  --rl-nav-depth: 0;
+  --rl-nav-guide-x: 12px;
+  --rl-depth: 0;
+  --rl-tm-edge-w: 1.35px;
+  --rl-tm-edge-active-w: 1.75px;
+
+  /* 浮层层级令牌（CONTRACTS §3.4 / §6.2） */
+  --rl-z-peek: 990;
+  --rl-z-menu: 1000;
+  --rl-z-panel: 1010;
+  --rl-z-picker: 1020;
+  --rl-z-drag: 1300;
+
+  /* --------------------------------------------------------------------------
+   * 动效与滚动条（克制的淡入/位移动效；减少动效见 main.css 末尾）
+   * ------------------------------------------------------------------------ */
+  --rl-motion-fast: 120ms;
+  --rl-motion: 160ms;
+  --rl-motion-slow: 220ms;
+  --rl-ease: cubic-bezier(0.2, 0, 0, 1);
+  --rl-scrollbar-w: 8px;
+  --rl-scrollbar-thumb: var(--background-modifier-border-hover, var(--divider-color, var(--background-modifier-border)));
+  --rl-scrollbar-thumb-hover: var(--text-faint);
+
+  /* --------------------------------------------------------------------------
+   * 权重徽标变量（WeightIcon.vue / 目录权重图标）
+   * 暗色为原版默认；.theme-light 下覆盖为高对比色（契约要求不得删除亮色覆盖）。
+   * ------------------------------------------------------------------------ */
+  --lw-cyan: #47d7e8;
+  --lw-cyan-soft: #5ce1f2;
+  --lw-core-fill: #04070d;
+  --lw-white: #eaf3ff;
+  --lw-dim: rgba(159, 180, 204, 0.52);
+  --lw-violet: #8c7bff;
+  --lw-moon: #96b6ff;
+}
+
+/* 亮色主题：权重徽标高对比覆盖（保持既有值，不得删除） */
+.theme-light .rl-root,
+.theme-light .rl-portal,
+.theme-light .rl-host {
+  --lw-cyan: #0e7490;
+  --lw-cyan-soft: #0891b2;
+  --lw-core-fill: #f8fbff;
+  --lw-white: #1e3a8a;
+  --lw-dim: rgba(30, 58, 138, 0.55);
+  --lw-violet: #6d5bd0;
+  --lw-moon: #3b5bdb;
+}
+
+/* 亮色主题的极轻纸感微调：纸边略收，避免头部渐变在浅底上显脏 */
+.theme-light .rl-root,
+.theme-light .rl-portal {
+  --rl-paper-edge: color-mix(in srgb, var(--background-secondary) 62%, transparent);
+  --rl-hairline: color-mix(in srgb, var(--divider-color, var(--background-modifier-border)) 86%, transparent);
+}
+
+/* 暗色主题：细线略提亮一档，保证 1px 分隔在低对比暗底上仍可见 */
+.theme-dark .rl-root,
+.theme-dark .rl-portal {
+  --rl-hairline: color-mix(in srgb, var(--divider-color, var(--background-modifier-border)) 92%, transparent);
+  --rl-paper-edge: color-mix(in srgb, var(--background-secondary) 90%, transparent);
+}
+
+/* 高对比偏好：加强细线与焦点环（不引入新颜色） */
+@media (prefers-contrast: more) {
+  .rl-root,
+  .rl-portal,
+  .rl-host {
+    --rl-hairline: var(--rl-border-strong);
+    --rl-accent-line: var(--interactive-accent);
+    --rl-focus-ring: 0 0 0 2.5px var(--interactive-accent);
+  }
+}

@@ -1,0 +1,6940 @@
+/* ============================================================================
+ * 空想书典 · 设定 —— 全局样式（main.css）
+ *
+ * 分层约定（与 Vue SFC 的 scoped 样式共存，见 docs/CONTRACTS.md §6）：
+ * - 本文件是「主题令牌 + 基础/兜底层」：根容器、v-html 行内原子、共享按钮/chip/输入、
+ *   浮层 portal 根、滚动条、窄屏/细轨兜底、减少动效与 1000+ 行大纲的低风险渲染优化；
+ * - 组件 scoped 样式（`.rl-x[data-v-xxx]`，特异性 0,2,0+）恒高于本文件的
+ *   `:is(.rl-root, .rl-portal) :where(.rl-x)`（特异性 0,1,0），因此不会覆盖组件细节，
+ *   只补齐组件未覆盖的节点（v-html 内容、Teleport 根、跨组件共享修饰类等）；
+ * - 所有颜色 / 字号 / 间距 / 边框均取自 theme.css 的 --rl-* 令牌（映射 Obsidian 变量），
+ *   不写死深色背景或浅色文字；不引用任何外部字体/图片资源；
+ * - 只有文件末尾的 prefers-reduced-motion 规则使用 !important（必须压过 scoped 选择器，
+ *   属可访问性强制覆盖，已注释说明），其余不使用 !important。
+ * ========================================================================== */
+
+@import './theme.css';
+
+/* ==========================================================================
+ * 1. 根容器 / 宿主 / 基础排版
+ * ========================================================================== */
+
+.rl-host {
+  padding: 0;
+  overflow: hidden;
+}
+
+.rl-view-root {
+  position: relative;
+  isolation: isolate;
+}
+
+.rl-root,
+.rl-portal {
+  color: var(--rl-text);
+  font-family: var(--rl-font-ui);
+  font-size: var(--rl-font-size);
+  line-height: var(--rl-lh);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  accent-color: var(--rl-accent);
+  caret-color: var(--rl-accent);
+}
+
+.rl-root {
+  background: var(--rl-bg);
+}
+
+/* Teleport 到 body 的浮层根节点只继承令牌，不铺底色；具体面板自带表面 */
+.rl-portal {
+  background: transparent;
+}
+
+.rl-root *,
+.rl-root *::before,
+.rl-root *::after,
+.rl-portal *,
+.rl-portal *::before,
+.rl-portal *::after {
+  box-sizing: border-box;
+}
+
+:is(.rl-root, .rl-portal) :where(button, input, select, textarea) {
+  font: inherit;
+  color: inherit;
+}
+
+:is(.rl-root, .rl-portal) :where(button) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:is(.rl-root, .rl-portal) :where(img) {
+  max-width: 100%;
+}
+
+:is(.rl-root, .rl-portal) ::selection {
+  background-color: var(--rl-selection-bg, var(--rl-selection));
+  color: inherit;
+}
+
+/* 统一焦点环；组件 scoped :focus-visible 规则优先级更高，会覆盖此兜底 */
+:is(.rl-root, .rl-portal) :where(button, [role='button'], [role='tab'], [role='menuitem'], [role='option'], [role='separator'], a[href], input, select, textarea):focus-visible {
+  outline: 1.5px solid var(--rl-accent);
+  outline-offset: 1px;
+}
+
+/* contenteditable 的焦点由编辑行自身呈现（淡底 + 光标），不加外框 */
+:is(.rl-root, .rl-portal) :where([contenteditable='true']):focus-visible {
+  outline: none;
+}
+
+/* 可访问性工具类 */
+.rl-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ==========================================================================
+ * 2. 正文与行内原子（v-html / 双链 / 图片 / 外链 / 搜索高亮）
+ *    v-html 产生的 DOM 不带 SFC 的 data-v 作用域，必须由全局样式兜底；
+ *    组件内 :deep() 规则（0,2,0+）优先于这里（0,1,0）。
+ * ========================================================================== */
+
+/* 可编辑正文用正文字体（尊重 --font-text），界面 chrome 继续走 --rl-font */
+:is(.rl-root, .rl-portal) :where(.rl-row__text, .rl-html, .rl-tm-content, .rl-tm-input, .rl-peek__prose, .rl-inspector__p) {
+  font-family: var(--rl-font-content);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-html) {
+  color: var(--rl-text);
+  font-size: var(--rl-fs-s);
+  line-height: var(--rl-lh-relaxed);
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-html) :where(p) {
+  margin: 0 0 0.6em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-html) :where(p:last-child) {
+  margin-bottom: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-html, .rl-row__text, .rl-tm-content, .rl-tm-input, .rl-peek__prose, .rl-inspector__p) :where(strong, b) {
+  font-weight: var(--rl-ink-weight-strong);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-html, .rl-row__text, .rl-tm-content, .rl-tm-input, .rl-peek__prose, .rl-inspector__p) :where(em, i) {
+  font-style: italic;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-html, .rl-row__text, .rl-tm-content, .rl-tm-input, .rl-peek__prose, .rl-inspector__p) :where(u) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-html, .rl-row__text, .rl-tm-content, .rl-tm-input, .rl-peek__prose, .rl-inspector__p) :where(s, strike, del) {
+  text-decoration: line-through;
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-html, .rl-row__text, .rl-tm-content, .rl-tm-input, .rl-peek__prose, .rl-inspector__p) :where(br) {
+  user-select: text;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-html, .rl-row__text, .rl-tm-content, .rl-tm-input, .rl-peek__prose, .rl-inspector__p) :where(code) {
+  padding: 1px 5px;
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg-hover);
+  font-family: var(--rl-font-mono);
+  font-size: 0.9em;
+}
+
+/* ---- 页链 / 块引用（span.rl-link[data-rl-link]） ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-link) {
+  color: var(--rl-accent);
+  border-radius: 3px;
+  text-decoration: underline;
+  text-decoration-color: var(--rl-accent-line);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link:hover) {
+  color: var(--rl-accent-hover);
+  background-color: var(--rl-accent-wash);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link.is-unresolved) {
+  color: var(--rl-text-muted);
+  background-color: transparent;
+  text-decoration-style: dotted;
+  text-decoration-color: currentColor;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link.is-unsupported) {
+  color: var(--rl-text-muted);
+  background-color: transparent;
+  border-bottom: 1px dashed var(--rl-border-strong);
+  text-decoration: none;
+  cursor: not-allowed;
+}
+
+/* ---- 外链（a.rl-external-link；点击由 handleLoreHtmlClick 委托） ---- */
+
+:is(.rl-root, .rl-portal) :where(a.rl-external-link) {
+  color: var(--rl-accent);
+  text-decoration: underline;
+  text-decoration-color: var(--rl-accent-line);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(a.rl-external-link:hover) {
+  color: var(--rl-accent-hover);
+}
+
+/* ---- 图片（img.rl-image / 嵌入缺 src 占位） ---- */
+
+:is(.rl-root, .rl-portal) :where(img.rl-image) {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--rl-hairline);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg-secondary);
+  vertical-align: middle;
+}
+
+:is(.rl-root, .rl-portal) :where(img.rl-image.is-missing, img.rl-image:not([src])) {
+  min-width: 120px;
+  min-height: 34px;
+  border-style: dashed;
+  border-color: var(--rl-border-strong);
+  background: var(--rl-bg-hover);
+}
+
+/* ---- 搜索高亮：CSS Custom Highlight API（桌面 Chromium）+ mark / .rl-nav-mark 降级 ---- */
+
+.rl-root ::highlight(rl-search),
+.rl-portal ::highlight(rl-search) {
+  background-color: var(--rl-search-hit);
+  color: inherit;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write) ::highlight(rl-search) {
+  background-color: var(--rl-search-hit);
+  color: inherit;
+}
+
+:is(.rl-root, .rl-portal) :where(mark.rl-search-mark) {
+  padding: 0 1px;
+  border-radius: 2px;
+  color: inherit;
+  background: var(--rl-search-hit);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-mark) {
+  padding: 0 2px;
+  border-radius: 3px;
+  color: var(--rl-text);
+  background: var(--rl-search-hit);
+  font-weight: 600;
+}
+
+/* ==========================================================================
+ * 3. 工作台外壳、页头、横幅、底栏、抽屉、细轨
+ * ========================================================================== */
+
+.rl-shell {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--rl-text);
+  background: var(--rl-bg);
+  font-family: var(--rl-font-ui);
+  isolation: isolate;
+}
+
+/* ---- 三 / 四栏矩阵（子栏宽度由 LoreShell 内联 --rl-nav-w / --rl-list-w / --rl-detail-w 控制） ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-body) {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-main) {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--rl-bg);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-main__stage) {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-main__stage) > :where(*) {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav, .rl-list, .rl-detail) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav, .rl-list) {
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail) {
+  height: 100%;
+  background: var(--rl-bg);
+}
+
+/* 导图右侧摘要列（LoreShell 复用 .rl-detail 作为右列容器） */
+:is(.rl-root, .rl-portal) :where(.rl-detail--inspector) {
+  background: var(--rl-bg);
+}
+
+/* 仅作为 .rl-body 直接子列的侧栏才吃列宽变量；DetailView 根节点同样叫 .rl-detail，不能误伤 */
+:is(.rl-root, .rl-portal) :where(.rl-body) > :where(.rl-nav) {
+  flex: 0 0 var(--rl-nav-w, 220px);
+  width: var(--rl-nav-w, 220px);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-body) > :where(.rl-list) {
+  flex: 0 0 var(--rl-list-w, 300px);
+  width: var(--rl-list-w, 300px);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-body) > :where(.rl-detail) {
+  flex: 0 0 var(--rl-detail-w, 348px);
+  width: var(--rl-detail-w, 348px);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-body) > :where(.rl-nav.is-collapsed, .rl-list.is-collapsed, .rl-detail.is-collapsed) {
+  flex: 0 0 var(--rl-rail-w, 40px);
+  width: var(--rl-rail-w, 40px);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav, .rl-list, .rl-detail) > :where(*) {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---- 40px 细轨 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-rail) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rl-space-3);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  letter-spacing: 0.16em;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rail:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rail span) {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-narrow-rail) {
+  flex: 0 0 var(--rl-rail-w, 40px);
+  width: var(--rl-rail-w, 40px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rail--narrow) {
+  letter-spacing: 0.22em;
+}
+
+/* ---- 列分隔条：16px 拖拽热区 + 1px 视觉细线 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-divider) {
+  position: relative;
+  flex: 0 0 16px;
+  width: 16px;
+  min-height: 0;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-divider)::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--rl-border);
+  opacity: 0.7;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), opacity var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-divider--refs)::before {
+  opacity: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-divider__grip) {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 44px;
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-border-strong);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--rl-motion-fast) var(--rl-ease), background-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-divider:hover, .rl-divider.is-dragging, .rl-divider:focus-visible)::before {
+  background: var(--rl-accent);
+  opacity: 0.55;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-divider:hover, .rl-divider:focus-visible, .rl-divider.is-dragging) :where(.rl-divider__grip) {
+  opacity: 0.9;
+  background: var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-divider.is-dragging) :where(.rl-divider__grip) {
+  height: 64px;
+}
+
+/* ---- 页头（HeaderBar 有完整 scoped 样式；此处是基础兜底） ---- */
+
+.rl-header {
+  position: relative;
+  z-index: 12;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rl-space-3) var(--rl-space-4);
+  min-width: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+  color: var(--rl-text);
+  font-family: var(--rl-font-ui);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header--plain) {
+  align-items: center;
+  gap: var(--rl-space-2);
+  padding: 11px 16px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__brand) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rl-space-2);
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__brand-mark) {
+  color: var(--rl-accent);
+  font-size: 14px;
+  line-height: 1;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__brand-title) {
+  color: var(--rl-text);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__title) {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--rl-text);
+  font-size: clamp(17px, 1.6vw, 21px);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__meta) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  min-width: 0;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  line-height: var(--rl-lh);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__badge) {
+  padding: 1px 6px;
+  border-radius: var(--rl-radius-s);
+  color: var(--rl-text-muted);
+  background: var(--rl-bg-hover);
+  font-family: var(--rl-font-mono);
+  font-size: 0.75rem;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__meta-sep) {
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__meta-item--muted) {
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__main) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__crumbs) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-history) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-right: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__crumbs-track) {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.6;
+  scrollbar-width: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__crumbs-track)::-webkit-scrollbar {
+  display: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__crumb) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 170px;
+  padding: 2px 5px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(button.rl-header__crumb:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__crumb.is-current) {
+  color: var(--rl-text);
+  font-weight: 500;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__crumb--root) {
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__crumb-sep) {
+  flex: none;
+  color: var(--rl-text-faint);
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__title-row) {
+  display: flex;
+  align-items: center;
+  gap: var(--rl-space-2);
+  min-width: 0;
+  margin-top: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__meta-item) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__tags) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__tag) {
+  height: 18px;
+  font-size: 10px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__links-toggle.is-active) {
+  color: var(--rl-accent);
+  background: var(--rl-accent-soft);
+  border-color: var(--rl-accent-line);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__actions) {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__icon-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--rl-radius-pill);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__icon-btn:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__icon-btn.is-active) {
+  color: var(--rl-accent);
+  background: var(--rl-accent-soft);
+  border-color: var(--rl-accent-line);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__icon-btn:disabled) {
+  opacity: 0.32;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__switch) {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-paper-raised);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__switch-btn) {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--rl-radius-pill);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__switch-btn:hover) {
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__switch-btn.is-active) {
+  color: var(--rl-on-accent);
+  background: var(--rl-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 11px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__btn:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__btn:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__btn--primary) {
+  border-color: transparent;
+  background: var(--rl-accent);
+  color: var(--rl-on-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__btn--primary:hover:not(:disabled)) {
+  background: var(--rl-accent-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__btn--doc.is-active) {
+  border-color: var(--rl-accent-line);
+  color: var(--rl-accent);
+  background: var(--rl-accent-wash);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__popover-scrim) {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__popover) {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 16px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rl-space-2);
+  width: min(320px, calc(100vw - 32px));
+  padding: var(--rl-space-3);
+  border: 1px solid var(--rl-border-strong);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg);
+  box-shadow: var(--rl-shadow-l);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__popover-label) {
+  color: var(--rl-text);
+  font-size: var(--rl-fs-xs);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__popover-desc) {
+  margin: 0;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  line-height: var(--rl-lh);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__popover-input) {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg-secondary);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__popover-input:focus) {
+  outline: none;
+  border-color: var(--rl-accent);
+  box-shadow: var(--rl-focus-ring);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__popover-error) {
+  margin: 0;
+  color: var(--rl-danger);
+  font-size: var(--rl-fs-2xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__popover-actions) {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--rl-space-2);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__flash) {
+  position: absolute;
+  left: 50%;
+  bottom: -30px;
+  z-index: 3;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  box-shadow: var(--rl-shadow);
+  font-size: var(--rl-fs-2xs);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__status) {
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-header__status.is-error) {
+  color: var(--rl-danger);
+}
+
+/* ---- 状态横幅（冲突 / 写回失败 / 解析告警） ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-banners) {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 168px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-banner) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding: 6px 14px;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.6;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-banner.is-error) {
+  background: color-mix(in srgb, var(--rl-danger) 11%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-banner.is-warn) {
+  background: color-mix(in srgb, var(--rl-accent) 9%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-banner__text) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-banner__actions) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-banner__btn) {
+  padding: 2px 9px;
+  border: 1px solid var(--rl-border-strong);
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-banner__btn:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-banner__btn.is-primary) {
+  border-color: transparent;
+  background: var(--rl-accent);
+  color: var(--rl-on-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-banner--details) {
+  display: block;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-banner__summary) {
+  cursor: pointer;
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-banner__list) {
+  margin: 4px 0 2px;
+  padding-left: 18px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.7;
+}
+
+/* ---- 底部快捷键提示 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-foot) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 5px 14px;
+  border-top: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+  color: var(--rl-text-faint);
+  font-size: 10.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-foot__brand) {
+  flex: none;
+  color: var(--rl-text-muted);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-foot__hints) {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-foot__hint) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-foot__kbd) {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  border: 1px solid var(--rl-border);
+  border-bottom-width: 2px;
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg);
+  color: var(--rl-text-muted);
+  font-family: var(--rl-font-mono);
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-foot__warn) {
+  flex: none;
+  padding: 0 7px;
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-accent-soft);
+  color: var(--rl-text-muted);
+  font-size: 10px;
+}
+
+/* ---- 窄档抽屉 + 遮罩 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer-host) {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: stretch;
+  min-height: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer) {
+  flex: 0 0 min(320px, 86%);
+  width: min(320px, 86%);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--rl-bg);
+  border-right: 1px solid var(--rl-border-strong);
+  box-shadow: var(--rl-shadow-l);
+}
+
+/* 目录抽屉 / 同级条目抽屉：共用 .rl-drawer 表面，仅保留语义修饰类 */
+:is(.rl-root, .rl-portal) :where(.rl-drawer--nav, .rl-drawer--list) {
+  border-right: 1px solid var(--rl-border-strong);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer) > :where(*) {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer__bar) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rl-space-2);
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+  color: var(--rl-text);
+  font-size: var(--rl-fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer__close) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer__close:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer__panel) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer__panel) > :where(*) {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-scrim) {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: var(--rl-scrim);
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer-enter-active, .rl-drawer-leave-active) {
+  transition: opacity var(--rl-motion) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer-enter-active, .rl-drawer-leave-active) :where(.rl-drawer) {
+  transition: transform 180ms var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer-enter-from, .rl-drawer-leave-to) {
+  opacity: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-drawer-enter-from, .rl-drawer-leave-to) :where(.rl-drawer) {
+  transform: translateX(-18px);
+}
+
+/* ---- 链接与引用覆盖态（窄档 / 非编写视图中等宽度） ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-refs-host.is-overlay) {
+  position: absolute;
+  top: var(--rl-space-2);
+  right: var(--rl-space-2);
+  bottom: var(--rl-rail-w, 40px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: min(340px, calc(100% - 16px));
+  overflow: hidden;
+  border: 1px solid var(--rl-border-strong);
+  border-radius: var(--rl-radius-l);
+  background: var(--rl-bg);
+  box-shadow: var(--rl-shadow-l);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs-host.is-overlay) > :where(*) {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ==========================================================================
+ * 4. 目录树（NavPane / NavNode）：搜索、引导线、命中高亮、拖拽落点
+ * ========================================================================== */
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  color: var(--rl-text);
+  background: var(--rl-bg-secondary);
+  font-family: var(--rl-font-ui);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__head) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--rl-space-2);
+  padding: 14px 14px 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__head-icon) {
+  flex: none;
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__title) {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-s);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__icon-btn) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__icon-btn:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__icon-btn:disabled) {
+  opacity: 0.32;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__collapse) {
+  margin-left: auto;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__search) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 12px 0;
+  padding: 5px 9px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg);
+  color: var(--rl-text-muted);
+  transition: border-color var(--rl-motion-fast) var(--rl-ease), box-shadow var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__search.is-active, .rl-nav-pane__search:focus-within) {
+  border-color: var(--rl-accent);
+  box-shadow: var(--rl-focus-ring);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__search-icon) {
+  flex: none;
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__search-input) {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  outline: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__search-input::placeholder) {
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__search-clear) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__search-clear:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__scope) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 8px 12px 0;
+  padding: 2px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-paper-raised);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__scope-btn) {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--rl-radius-pill);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__scope-btn:hover) {
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__scope-btn.is-active) {
+  color: var(--rl-text);
+  background: var(--rl-bg);
+  box-shadow: inset 0 0 0 1px var(--rl-border-strong);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__scope-btn.is-drag-over) {
+  box-shadow: inset 0 0 0 1.5px var(--rl-accent);
+  color: var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__scope-count) {
+  padding: 0 4px;
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg-hover);
+  color: var(--rl-text-faint);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__body) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0 6px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rl-scrollbar-thumb) transparent;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__body.is-root-drop) {
+  border-radius: var(--rl-radius-m);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rl-accent) 50%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__section-label) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rl-space-2);
+  padding: 10px 8px 4px;
+  color: var(--rl-text-faint);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__section-title) {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__count) {
+  color: var(--rl-text-muted);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__actions) {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__hint) {
+  color: var(--rl-text-faint);
+  font-size: 9.5px;
+  letter-spacing: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__text-btn) {
+  padding: 1px 5px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-accent);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__text-btn:hover) {
+  background: var(--rl-accent-wash);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__more-btn) {
+  align-self: center;
+  margin: 6px 0 2px;
+  padding: 3px 10px;
+  border: 1px dashed var(--rl-border-strong);
+  border-radius: var(--rl-radius-pill);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__more-btn:hover) {
+  color: var(--rl-text);
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__foot) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rl-space-2);
+  padding: 7px 12px;
+  border-top: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__foot-stat) {
+  color: var(--rl-text-faint);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__foot-btn) {
+  padding: 2px 8px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__foot-btn:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+  border-color: var(--rl-border-strong);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__foot-btn:disabled) {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- 检索结果列表 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-results) {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 2px 6px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hit) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hit:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hit.is-active, .rl-nav-hit.is-kb-active) {
+  background: var(--rl-bg-active);
+  border-color: var(--rl-accent-line);
+  box-shadow: inset 2px 0 0 var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hit__title) {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--rl-fs-xs);
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hit__path) {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--rl-text-faint);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hit__tags) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hit__tag) {
+  padding: 0 5px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  color: var(--rl-text-muted);
+  font-size: 9.5px;
+  line-height: 16px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hit__tag.is-hit) {
+  border-color: var(--rl-accent-line);
+  color: var(--rl-text);
+  font-weight: 600;
+}
+
+/* ---- 设定集分区 / 聚焦下钻 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-doc) {
+  margin-bottom: 6px;
+  border-radius: var(--rl-radius-m);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-doc.is-drag-over, .rl-nav-doc__head.is-drag-over) {
+  background: var(--rl-accent-wash);
+  box-shadow: inset 0 0 0 1px var(--rl-accent-line);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-doc__head) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 4px 4px 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-doc__fold) {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  min-width: 16px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-faint);
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-doc__title) {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-doc__title:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-doc__title.is-active) {
+  color: var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-doc__title-text) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-doc__count) {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-bg-hover);
+  color: var(--rl-text-faint);
+  font-family: var(--rl-font-mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-doc__caption) {
+  padding: 8px 8px 2px;
+  color: var(--rl-text-faint);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-doc__body) {
+  min-width: 0;
+  padding-bottom: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-pane__section-label--tree) {
+  margin-top: 4px;
+  border-top: 1px solid var(--rl-border);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-tree) {
+  display: block;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-branch) {
+  position: relative;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-row) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  min-height: 28px;
+  padding-left: var(--rl-nav-indent, calc(var(--rl-nav-depth, 0) * 10px));
+  padding-right: 2px;
+  border-radius: var(--rl-radius-s);
+  color: var(--rl-text-muted);
+  contain: layout style;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-row:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-row.is-active) {
+  background: var(--rl-bg-active);
+  color: var(--rl-text);
+  box-shadow: inset 2px 0 0 var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-row.is-dragging) {
+  opacity: 0.55;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-row[data-drop-zone='before']) {
+  box-shadow: inset 0 2px 0 var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-row[data-drop-zone='after']) {
+  box-shadow: inset 0 -2px 0 var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-row[data-drop-zone='inside']) {
+  background: color-mix(in srgb, var(--rl-accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1px var(--rl-accent-line);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-row.is-search-hit) {
+  color: var(--rl-text);
+  background: var(--rl-accent-wash);
+  box-shadow: inset 2px 0 0 var(--rl-accent-line);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-row.is-search-ancestor) :where(.rl-nav-node__label) {
+  opacity: 0.8;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node__fold, .rl-nav-node__fold-space) {
+  flex: none;
+  width: 16px;
+  min-width: 16px;
+  height: 26px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node__fold) {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-faint);
+  font: inherit;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node__fold:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node__fold svg) {
+  transform: rotate(90deg);
+  transition: transform 140ms var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node__fold.is-folded svg) {
+  transform: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node__fold.is-static) {
+  cursor: default;
+  pointer-events: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node__fold-space) {
+  display: block;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node) {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-row.is-root) :where(.rl-nav-node) {
+  color: var(--rl-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node__label) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node__dot) {
+  flex: none;
+  width: 3px;
+  height: 3px;
+  margin: 0 1px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node__more) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-faint);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.42;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-row:hover, .rl-nav-row:focus-within, .rl-nav-row.is-active) :where(.rl-nav-node__more) {
+  opacity: 0.95;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-node__more:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-depth) {
+  flex: none;
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: var(--rl-bg-hover);
+  color: var(--rl-text-faint);
+  font-size: 9px;
+  font-style: normal;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-weight) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-left: 1px;
+  opacity: 0.88;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-weight.is-core) {
+  color: var(--lw-cyan);
+  opacity: 1;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-weight.is-key) {
+  color: var(--lw-cyan-soft);
+  opacity: 0.95;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-weight.is-accent) {
+  color: var(--lw-moon);
+  opacity: 0.72;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-weight.is-trivial) {
+  color: var(--lw-violet);
+  opacity: 0.58;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-group) {
+  position: relative;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-guide) {
+  position: absolute;
+  top: 2px;
+  bottom: 3px;
+  left: var(--rl-nav-guide-x, 12px);
+  width: 1px;
+  background: var(--rl-border);
+  opacity: 0.55;
+  pointer-events: none;
+  transition: background-color 140ms var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-branch:hover) > :where(.rl-nav-group) > :where(.rl-nav-guide) {
+  background: var(--rl-accent);
+  opacity: 0.32;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-group:has(.rl-nav-row.is-active)) > :where(.rl-nav-guide) {
+  background: var(--rl-accent-line);
+  opacity: 0.75;
+}
+
+/* ---- 聚焦 / 下钻 hoist ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 4px 8px;
+  padding: 7px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__top) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__icon) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__icon:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__crumbs) {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__crumbs)::-webkit-scrollbar {
+  display: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__crumb) {
+  flex: none;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__crumb:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__sep) {
+  flex: none;
+  color: var(--rl-text-faint);
+  font-size: 10px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__current) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rl-space-2);
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--rl-accent-line);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-accent-wash);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__current.is-drag-over) {
+  box-shadow: inset 0 0 0 1.5px var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__current-text) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-hoist__current small) {
+  flex: none;
+  color: var(--rl-text-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+/* ---- 目录空态 / 降级右键菜单 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-empty) {
+  margin: 0;
+  padding: 18px 10px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.7;
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-empty--doc, .rl-nav-empty--docs, .rl-nav-empty--search) {
+  padding: 10px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-menu__body) {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  color: var(--rl-text);
+  background: var(--rl-bg);
+  font-family: var(--rl-font-ui);
+  font-size: var(--rl-fs-xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-menu__title) {
+  padding: 4px 8px 6px;
+  overflow: hidden;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-menu__item) {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-menu__item:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-menu__item:disabled) {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-menu__note) {
+  padding: 4px 8px;
+  color: var(--rl-text-faint);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-nav-menu__sep) {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--rl-border);
+}
+
+/* ==========================================================================
+ * 5. 节点大纲（WriteView / WriteRow / InlineRichText）
+ * ========================================================================== */
+
+:is(.rl-root, .rl-portal) :where(.rl-write) {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font-family: var(--rl-font-ui);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__scroll) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 2px 14px;
+  scrollbar-gutter: stable;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__scroll.is-dragging-list) {
+  user-select: none;
+  cursor: grabbing;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__inner) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__list) {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__filter) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 2px 10px 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--rl-accent-line);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-accent-wash);
+  color: var(--rl-text);
+  font-size: 0.8rem;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__filter-text) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__filter-clear) {
+  flex: 0 0 auto;
+  padding: 2px 9px;
+  border: 1px solid var(--rl-border-strong);
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__filter-clear:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__more) {
+  display: flex;
+  justify-content: center;
+  padding: 8px 10px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__more-btn) {
+  padding: 4px 12px;
+  border: 1px dashed var(--rl-border-strong);
+  border-radius: var(--rl-radius-pill);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__more-btn:hover) {
+  color: var(--rl-text);
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__drop-end) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  margin: 4px 12px 6px;
+  border: 1.5px dashed var(--rl-accent);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-accent-wash);
+  color: var(--rl-accent);
+  font-size: 0.76rem;
+  pointer-events: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__empty) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rl-space-2);
+  padding: 48px 24px;
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__empty-title) {
+  margin: 0;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-m);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__empty-hint) {
+  max-width: 34em;
+  margin: 0;
+  color: var(--rl-text-muted);
+  font-size: 0.84rem;
+  line-height: 1.65;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__empty-btn) {
+  margin-top: 4px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__footer) {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rl-space-3);
+  padding: 5px 12px;
+  border-top: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+  color: var(--rl-text-muted);
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__path) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__keys) {
+  flex: 0 0 auto;
+  color: var(--rl-text-faint);
+  white-space: nowrap;
+}
+
+/* ---- 大纲行：缩进引导线 / 折叠 / 圆点 / 选中 / 拖拽落点 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-row) {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 3px 10px 3px calc(8px + var(--rl-depth, 0) * var(--rl-row-indent, 22px));
+  border-radius: var(--rl-radius-s);
+  color: var(--rl-text);
+  line-height: 1.62;
+  /* 1000+ 行：按需渲染 + 固定固有高度，避免滚动条跳动 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-active) {
+  background: var(--rl-bg-active);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-active)::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-search-hit) {
+  background: var(--rl-search-row);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-search-context) {
+  opacity: 0.82;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-dragging) {
+  opacity: 0.38;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-drop-before, .rl-row.is-drop-after)::after {
+  content: '';
+  position: absolute;
+  left: calc(8px + var(--rl-depth, 0) * var(--rl-row-indent, 22px));
+  right: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--rl-accent);
+  box-shadow: 0 0 0 2px var(--rl-accent-ring);
+  pointer-events: none;
+  z-index: 2;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-drop-before)::after {
+  top: -1px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-drop-after)::after {
+  bottom: -1px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-drop-inside) {
+  outline: 1.5px dashed var(--rl-accent);
+  outline-offset: -1.5px;
+  background: var(--rl-accent-wash);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-reveal-flash) {
+  animation: rl-reveal-flash 1.5s var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__guide) {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--rl-border);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__fold) {
+  flex: 0 0 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  cursor: pointer;
+  transition: transform var(--rl-motion-fast) var(--rl-ease), background-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__fold:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__fold.is-folded) {
+  transform: rotate(0deg);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__fold:not(.is-folded)) {
+  transform: rotate(90deg);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__fold.is-placeholder) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__bullet) {
+  position: relative;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 24px;
+  margin: 0 2px 0 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__bullet)::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--rl-text-muted);
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), transform var(--rl-motion-fast) var(--rl-ease), box-shadow var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__bullet.has-children)::before,
+:is(.rl-root, .rl-portal) :where(.rl-row__bullet:hover)::before {
+  background: var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__bullet.is-active)::before {
+  transform: translate(-50%, -50%) scale(1.22);
+  background: var(--rl-accent);
+  box-shadow: 0 0 0 3px var(--rl-accent-ring);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__bullet.is-heading)::before {
+  border-radius: 2px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__bullet.is-image)::before {
+  border: 1.5px solid var(--rl-text-muted);
+  border-radius: 2px;
+  background: transparent;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__bullet:active) {
+  cursor: grabbing;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__main) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-heading) :where(.rl-row__main) {
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-heading) {
+  margin-top: 8px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.heading-1) :where(.rl-row__main) {
+  font-size: 1.14rem;
+  letter-spacing: 0.01em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.heading-2) :where(.rl-row__main) {
+  font-size: 1.04rem;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.heading-3) :where(.rl-row__main) {
+  font-size: 0.97rem;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row.is-quote) :where(.rl-row__main) {
+  padding-left: 8px;
+  border-left: 2px solid var(--rl-border-strong);
+  color: var(--rl-text-muted);
+}
+
+/* ---- contenteditable 行内编辑（焦点 / 占位 / 原子） ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-row__text) {
+  flex: 1 1 auto;
+  min-width: 40px;
+  min-height: 1.55em;
+  padding: 1px 2px;
+  border-radius: var(--rl-radius-s);
+  color: var(--rl-text);
+  caret-color: var(--rl-accent);
+  font-size: 0.93rem;
+  line-height: 1.62;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  outline: none;
+  user-select: text;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__text:empty)::before {
+  content: attr(data-placeholder);
+  color: var(--rl-text-faint);
+  pointer-events: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__text:focus, .rl-row__text:focus-within) {
+  background: color-mix(in srgb, var(--rl-accent) 4%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__text.is-empty) {
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__image) {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__image) :where(img.rl-image) {
+  display: block;
+  max-width: min(100%, 560px);
+  height: auto;
+  border-radius: var(--rl-radius-s);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__image-missing) {
+  color: var(--rl-text-faint);
+  font-size: 0.8rem;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__summary) {
+  flex: 1 0 100%;
+  display: block;
+  overflow: hidden;
+  color: var(--rl-text-faint);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__chips) {
+  flex: 0 0 auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__rel) {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__actions) {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 4px;
+  opacity: 0;
+  transition: opacity var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row:hover, .rl-row:focus-within) :where(.rl-row__actions) {
+  opacity: 1;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__action) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: 0.78rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__action:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-row__action.is-danger:hover) {
+  color: var(--rl-danger);
+  background: color-mix(in srgb, var(--rl-danger) 12%, transparent);
+}
+
+/* ---- 关系摘要悬停浮层（Teleport 到 body 的 .rl-root.rl-portal） ---- */
+
+/* 关系摘要悬停浮层根节点自身即 .rl-root.rl-portal.rl-rel-pop（不接受后代匹配） */
+.rl-portal:where(.rl-rel-pop) {
+  position: fixed;
+  z-index: 995;
+  width: 300px;
+  max-width: calc(100vw - 16px);
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  box-shadow: var(--rl-shadow-l);
+  font-family: var(--rl-font-ui);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-pop__head) {
+  padding: 2px 6px 6px;
+  color: var(--rl-text-muted);
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-pop__list) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-pop__row) {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: baseline;
+  gap: 2px 6px;
+  width: 100%;
+  padding: 5px 6px;
+  border: none;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-pop__row:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-pop__row.is-unresolved) {
+  opacity: 0.62;
+  text-decoration: line-through dotted;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-pop__arrow) {
+  font-size: 0.78rem;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-pop__label) {
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-pop__title) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-pop__sub, .rl-rel-pop__desc) {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: var(--rl-text-muted);
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+ * 6. 大纲工具栏与颜色面板（WriteToolbar）
+ * ========================================================================== */
+
+:is(.rl-root, .rl-portal) :where(.rl-write-toolbar) {
+  position: relative;
+  z-index: 22;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+  color: var(--rl-text);
+  font-family: var(--rl-font-ui);
+  font-size: 0.8rem;
+  user-select: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-group) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-sep) {
+  display: inline-block;
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--rl-border);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-spacer) {
+  flex: 1 1 auto;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: 0.78rem;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-btn:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-btn:disabled) {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-btn.is-active) {
+  color: var(--rl-accent);
+  background: var(--rl-accent-soft);
+  border-color: var(--rl-accent-line);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-glyph) {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-fmt) {
+  min-width: 24px;
+  padding: 0 5px;
+  font-size: 0.84rem;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-menu) {
+  position: relative;
+  display: inline-flex;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-caret) {
+  margin-left: 1px;
+  font-size: 0.62rem;
+  opacity: 0.72;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-hbadge) {
+  margin-left: 1px;
+  padding: 0 3px;
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg-hover);
+  font-size: 0.68rem;
+  line-height: 1.3;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-color) {
+  flex-direction: column;
+  gap: 1px;
+  height: 26px;
+  padding: 1px 5px 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-color__glyph) {
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.05;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-color__bar) {
+  display: block;
+  width: 14px;
+  height: 3px;
+  border-radius: 1px;
+}
+
+/* 颜色 / 折叠 / 标题级别下拉面板（相对工具栏按钮定位，不是 Teleport 浮层） */
+:is(.rl-root, .rl-portal) :where(.rl-tb-pop) {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 45;
+  min-width: 172px;
+  padding: 8px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  box-shadow: var(--rl-shadow-l);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-pop--end) {
+  left: auto;
+  right: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-pop--list) {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 136px;
+  padding: 4px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-swatches) {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-swatch) {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--rl-text) 22%, transparent);
+  border-radius: var(--rl-radius-s);
+  cursor: pointer;
+  transition: transform var(--rl-motion-fast) var(--rl-ease), box-shadow var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-swatch:hover) {
+  transform: scale(1.08);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-swatch.is-on) {
+  box-shadow: 0 0 0 2px var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-pop__reset) {
+  width: 100%;
+  margin-top: 7px;
+  padding: 4px 6px;
+  border: 0;
+  border-top: 1px solid var(--rl-border);
+  border-radius: 0 0 var(--rl-radius-s) var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: 0.72rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-pop__reset:hover) {
+  color: var(--rl-text);
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-item) {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: 0.78rem;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-item:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-item.is-on) {
+  color: var(--rl-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-file) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-count) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  color: var(--rl-text-muted);
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-count.is-search) {
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-count__text) {
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-clear) {
+  padding: 1px 6px;
+  border: 1px solid var(--rl-border-strong);
+  border-radius: var(--rl-radius-pill);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tb-clear:hover) {
+  color: var(--rl-text);
+  background: var(--rl-bg-hover);
+}
+
+/* ==========================================================================
+ * 7. 共享控件：按钮 / chip / 输入 / 空状态 / 加载
+ * ========================================================================== */
+
+/* ---- 按钮：兼容 `.rl-btn--primary` 与 `.rl-btn.is-primary` 两种既有写法 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 13px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-btn:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-btn:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-btn.is-primary, .rl-btn--primary) {
+  border-color: transparent;
+  background: var(--rl-accent);
+  color: var(--rl-on-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-btn.is-primary:hover:not(:disabled), .rl-btn--primary:hover:not(:disabled)) {
+  background: var(--rl-accent-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-btn--quiet) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-btn--quiet:hover:not(:disabled)) {
+  color: var(--rl-text);
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-btn--block) {
+  width: 100%;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-btn.is-danger) {
+  border-color: color-mix(in srgb, var(--rl-danger) 45%, transparent);
+  color: var(--rl-danger);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-icon-btn) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-icon-btn:hover) {
+  color: var(--rl-text);
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-icon-btn.is-active) {
+  color: var(--rl-accent);
+  background: var(--rl-accent-wash);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-input) {
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  line-height: 1.5;
+  outline: none;
+  transition: border-color var(--rl-motion-fast) var(--rl-ease), box-shadow var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-input::placeholder) {
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-input:focus) {
+  border-color: var(--rl-accent);
+  box-shadow: var(--rl-focus-ring);
+}
+
+/* ---- chips（权重 / 标签 / 关系）：中性胶囊底，语义色由组件内联或权重令牌注入 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-chip) {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 180px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: 0.72rem;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: filter var(--rl-motion-fast) var(--rl-ease), background-color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(button.rl-chip:hover) {
+  filter: brightness(1.08);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-chip.is-weight) {
+  color: var(--rl-text);
+  border-color: var(--rl-border-strong);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-chip.is-tag) {
+  border-color: color-mix(in srgb, currentColor 38%, var(--rl-border));
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-chip.is-tag.is-active) {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, currentColor 48%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-chip.is-relation) {
+  border-color: color-mix(in srgb, currentColor 40%, var(--rl-border));
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-chip.is-relation.is-unresolved) {
+  opacity: 0.7;
+  border-style: dashed;
+  text-decoration: line-through dotted;
+}
+
+/* 权重色阶梯（仅作兜底；组件 scoped 规则优先） */
+:is(.rl-root, .rl-portal) :where(.rl-chip.is-weight.is-core) {
+  border-color: color-mix(in srgb, var(--lw-cyan) 48%, transparent);
+  background: color-mix(in srgb, var(--lw-cyan) 10%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-chip.is-weight.is-key) {
+  border-color: color-mix(in srgb, var(--lw-cyan-soft) 44%, transparent);
+  background: color-mix(in srgb, var(--lw-cyan-soft) 9%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-chip.is-weight.is-accent) {
+  border-color: color-mix(in srgb, var(--lw-moon) 44%, transparent);
+  background: color-mix(in srgb, var(--lw-moon) 9%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-chip.is-weight.is-trivial) {
+  border-color: color-mix(in srgb, var(--lw-violet) 40%, transparent);
+  background: color-mix(in srgb, var(--lw-violet) 8%, transparent);
+}
+
+/* ---- 空状态 / 加载 / 旧版占位（LoreView 错误兜底仍使用 .rl-placeholder__*） ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-empty) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rl-space-2);
+  min-height: 0;
+  padding: 32px 24px;
+  overflow: auto;
+  color: var(--rl-text);
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-empty--store, .rl-empty--error) {
+  height: 100%;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-empty__glyph) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  margin-bottom: 4px;
+  border: 1px solid var(--rl-accent-line);
+  border-radius: 50%;
+  background: var(--rl-accent-wash);
+  color: var(--rl-accent);
+  font-size: 18px;
+  line-height: 1;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-empty--error) :where(.rl-empty__glyph) {
+  border-color: color-mix(in srgb, var(--rl-danger) 42%, transparent);
+  background: color-mix(in srgb, var(--rl-danger) 10%, transparent);
+  color: var(--rl-danger);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-empty__title) {
+  color: var(--rl-text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-empty__hint) {
+  max-width: 44em;
+  margin: 0;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+  line-height: var(--rl-lh-relaxed);
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-empty__hint code) {
+  padding: 1px 5px;
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg-hover);
+  font-family: var(--rl-font-mono);
+  font-size: 0.9em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-empty__actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-empty__docs) {
+  max-width: 46em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-loading) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rl-space-2);
+  min-height: 0;
+  padding: 32px;
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-loading__title) {
+  margin: 0;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-s);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-loading__hint) {
+  margin: 0;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-spinner) {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  border: 2px solid color-mix(in srgb, var(--rl-accent) 26%, transparent);
+  border-top-color: var(--rl-accent);
+  border-radius: 50%;
+  animation: rl-spin 0.8s linear infinite;
+}
+
+@keyframes rl-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes rl-reveal-flash {
+  0% {
+    background: color-mix(in srgb, var(--rl-accent) 30%, transparent);
+  }
+  60% {
+    background: color-mix(in srgb, var(--rl-accent) 18%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+/* 旧版骨架占位（LoreView 在 store 缺失时的直接挂载兜底） */
+.rl-placeholder {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px;
+  text-align: center;
+}
+
+.rl-placeholder__lead {
+  margin: 0;
+  color: var(--rl-text);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.rl-placeholder__hint {
+  margin: 0;
+  max-width: 46em;
+  color: var(--rl-text-muted);
+  font-size: 0.88rem;
+  line-height: 1.65;
+}
+
+.rl-placeholder__hint code {
+  padding: 1px 5px;
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg-hover);
+  font-family: var(--rl-font-mono);
+  font-size: 0.85em;
+}
+
+/* ==========================================================================
+ * 8. 阅读视图：同级条目列（DetailList）+ 详情页（DetailView）
+ * ========================================================================== */
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  color: var(--rl-text);
+  background: var(--rl-bg);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__head) {
+  flex: none;
+  padding: 18px 18px 12px;
+  border-bottom: 1px solid var(--rl-border);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__context) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  letter-spacing: 0.04em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__dot) {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__title-row) {
+  display: flex;
+  align-items: center;
+  gap: var(--rl-space-2);
+  margin-top: var(--rl-space-2);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__title) {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--rl-text);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__collapse) {
+  flex: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__filter) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__select) {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__entries) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__entry) {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 14px 18px;
+  border: none;
+  border-bottom: 1px solid var(--rl-border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__entry:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__entry.is-selected) {
+  background: var(--rl-bg-active);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__entry.is-selected)::before {
+  content: '';
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 0;
+  width: 2px;
+  background: var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__entry-head) {
+  display: flex;
+  align-items: center;
+  gap: var(--rl-space-2);
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__entry-title) {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__entry-weight) {
+  flex: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__entry-text) {
+  min-width: 0;
+  color: var(--rl-text);
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__entry-caret) {
+  flex: none;
+  color: var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__desc) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+  line-height: 1.6;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__meta) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__tag) {
+  max-width: 120px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__tag-name) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__rel-count) {
+  margin-left: auto;
+  color: var(--rl-text-faint);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__empty) {
+  margin: 0;
+  padding: 22px 14px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__bottom) {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-sibling__error) {
+  margin: 0;
+  color: var(--rl-danger);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.5;
+}
+
+/* ---- 详情页 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__toolbar) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--rl-space-2);
+  min-width: 0;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__context) {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__toolbar-fill) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__error) {
+  flex: none;
+  margin: 0;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--rl-border);
+  background: color-mix(in srgb, var(--rl-danger) 8%, transparent);
+  color: var(--rl-danger);
+  font-size: var(--rl-fs-xs);
+  line-height: 1.5;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__reader) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 28px 32px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__article) {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__meta) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__meta-left) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rl-space-2);
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__meta-actions) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__kind) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__weight-pill) {
+  line-height: 20px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__title) {
+  margin: 2px 0;
+  color: var(--rl-text);
+  font-size: clamp(24px, 2.4vw, 28px);
+  font-weight: 700;
+  line-height: 1.32;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__tags) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__tag) {
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__tag-name) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__images) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rl-space-2);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__prose) {
+  padding: 2px 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__section) {
+  margin-top: var(--rl-space-4);
+  padding-top: 14px;
+  border-top: 1px solid var(--rl-border);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__section-head) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: var(--rl-text);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__section-head small) {
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  font-weight: 400;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__section-head) :where(.rl-icon-btn) {
+  margin-left: auto;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__tiny) {
+  margin: 0;
+  padding: 4px 0;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+  line-height: 1.6;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__relgrid) {
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__child) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 6px;
+  border-radius: var(--rl-radius-s);
+  transition: background-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__child:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__child-no) {
+  flex: none;
+  width: 22px;
+  color: var(--rl-text-faint);
+  font-family: var(--rl-font-mono);
+  font-size: var(--rl-fs-2xs);
+  letter-spacing: 0.02em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__child-main) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__child-text) {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--rl-fs-s);
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__child-desc) {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__child-go) {
+  flex: none;
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__footer) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rl-space-3);
+  padding: 10px 20px;
+  border-top: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__empty) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rl-space-2);
+  padding: 32px 24px;
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__empty-title) {
+  margin: 0;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-m);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-detail__empty-hint) {
+  max-width: 36em;
+  margin: 0;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+  line-height: var(--rl-lh-relaxed);
+}
+
+/* ==========================================================================
+ * 9. 导图检查器 / 条目摘要（Inspector）
+ * ========================================================================== */
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  color: var(--rl-text);
+  background: var(--rl-bg);
+  font-family: var(--rl-font-ui);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__head) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__head-icon) {
+  flex: none;
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__head-title) {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__close) {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__close:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__scroll) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 18px 20px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__crumbs) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 8px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__crumb) {
+  max-width: 140px;
+  padding: 1px 3px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__crumb:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__crumb.is-current) {
+  color: var(--rl-text);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__crumb-sep, .rl-inspector__crumb-ellipsis) {
+  flex: none;
+  color: var(--rl-text-faint);
+  font-size: 10px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__title) {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 10px;
+  color: var(--rl-text);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__wi) {
+  flex: none;
+  margin-top: 4px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__meta) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__weight) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  font-size: var(--rl-fs-2xs);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__tag) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 150px;
+  padding: 1px 7px;
+  overflow: hidden;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  background: transparent;
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__tag-dot) {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__p) {
+  margin: 0 0 0.7em;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-xs);
+  line-height: var(--rl-lh-relaxed);
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__sec) {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rl-border);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__sec-title) {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin: 0 0 7px;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-xs);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__sec-title small) {
+  color: var(--rl-text-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rels, .rl-inspector__kids) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rel-item) {
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rel, .rl-inspector__child) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 5px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rel:hover, .rl-inspector__child:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rel.is-unresolved) {
+  opacity: 0.62;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rel-dot, .rl-inspector__child-wi) {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rel-arrow) {
+  flex: none;
+  color: var(--rl-text-faint);
+  font-size: 10px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rel-label) {
+  flex: none;
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rel-other, .rl-inspector__child-text) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rel-badge) {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--rl-border-strong);
+  border-radius: var(--rl-radius-s);
+  color: var(--rl-text-faint);
+  font-size: 9.5px;
+  line-height: 15px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rel-desc) {
+  margin: 0 0 4px 15px;
+  color: var(--rl-text-muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__chev) {
+  flex: none;
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__empty-line) {
+  margin: 0;
+  padding: 3px 0;
+  color: var(--rl-text-faint);
+  font-size: var(--rl-fs-2xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__empty) {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__foot) {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-top: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__btn:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__btn:disabled) {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__btn.is-primary) {
+  flex: 1 1 auto;
+  border-color: transparent;
+  background: var(--rl-accent);
+  color: var(--rl-on-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__btn.is-primary:hover:not(:disabled)) {
+  background: var(--rl-accent-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-inspector__btn.is-icon) {
+  flex: none;
+  width: 28px;
+  padding: 0;
+  color: var(--rl-text-muted);
+}
+
+/* ==========================================================================
+ * 10. 链接与引用面板（ReferencesPane）
+ * ========================================================================== */
+
+:is(.rl-root, .rl-portal) :where(.rl-refs) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  color: var(--rl-text);
+  background: var(--rl-bg);
+  border-left: 1px solid var(--rl-border);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs-host.is-overlay) :where(.rl-refs) {
+  border-left: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__head) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rl-space-2);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__title) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-s);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__tabs) {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px 8px 0;
+  border-bottom: 1px solid var(--rl-border);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__tab) {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 5px 4px 7px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  cursor: pointer;
+  transition: color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__tab:hover) {
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__tab.is-active) {
+  color: var(--rl-text);
+  border-bottom-color: var(--rl-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__tab small) {
+  color: var(--rl-text-faint);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__tab.is-active small) {
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__scroll) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 16px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__caption) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--rl-space-2);
+  margin: 0 0 8px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__caption-text) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__stat) {
+  flex: none;
+  color: var(--rl-text-faint);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__subhead) {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin: 16px 0 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rl-border);
+  color: var(--rl-text);
+  font-size: var(--rl-fs-xs);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__subhead small) {
+  color: var(--rl-text-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__backlink) {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-paper-raised);
+  color: var(--rl-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__backlink:hover) {
+  border-color: var(--rl-border-strong);
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__backlink-path) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--rl-text-faint);
+  font-size: 10px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__backlink-path-text) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__backlink-text) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__outgoing) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__outgoing:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__outgoing.is-unresolved) {
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__outgoing-name) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__outgoing-go) {
+  flex: none;
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__stale) {
+  flex: none;
+  padding: 0 4px;
+  border: 1px dashed var(--rl-border-strong);
+  border-radius: var(--rl-radius-s);
+  color: var(--rl-text-faint);
+  font-size: 9.5px;
+  line-height: 15px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__toc-item) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 24px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__toc-item:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__toc-item.is-active) {
+  background: var(--rl-bg-active);
+  color: var(--rl-text);
+  box-shadow: inset 2px 0 0 var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__toc-item.is-heading) {
+  color: var(--rl-text);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__toc-caret) {
+  flex: none;
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__toc-text) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__empty) {
+  margin: 8px 0;
+  padding: 14px 10px;
+  border: 1px dashed var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.7;
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__empty--inline) {
+  padding: 6px 8px;
+  border-style: solid;
+  border-color: transparent;
+  text-align: left;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__error) {
+  margin: 0 0 6px;
+  color: var(--rl-danger);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.5;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__actions) {
+  display: flex;
+  margin-top: var(--rl-space-3);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-refs__actions) :where(.rl-btn) {
+  flex: 1 1 auto;
+}
+
+/* ==========================================================================
+ * 11. 浮层：FloatingLayer / 标签面板 / 关系面板 / 关系行 / 双链选择器 / 右键菜单 / Peek
+ * ========================================================================== */
+
+.rl-portal:where(.rl-floating) {
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  outline: none;
+  font-family: var(--rl-font-ui);
+}
+
+.rl-portal:where(.rl-floating.is-dragging) {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 目录树降级右键菜单直接挂在 FloatingLayer 根节点上（class="rl-context-menu rl-nav-menu"） */
+.rl-portal:where(.rl-nav-menu, .rl-overlay-fallback-host) {
+  font-family: var(--rl-font-ui);
+  font-size: var(--rl-fs-xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-overlay-fallback) {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid var(--rl-border-strong);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  box-shadow: var(--rl-shadow-l);
+  font-family: var(--rl-font-ui);
+  font-size: var(--rl-fs-xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-overlay-fallback) :where(strong) {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-overlay-fallback) :where(p) {
+  margin: 0;
+  color: var(--rl-text-muted);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-overlay-fallback) :where(code) {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--rl-bg-hover);
+  font-family: var(--rl-font-mono);
+  font-size: 0.92em;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-overlay-fallback) :where(.rl-btn) {
+  align-self: flex-end;
+}
+
+/* ---- 浮层面板公共头（可拖动把手） ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__head, .rl-relation-panel__head, .rl-peek__head) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--rl-space-2);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+  cursor: move;
+  user-select: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__grip, .rl-relation-panel__grip) {
+  flex: none;
+  color: var(--rl-text-faint);
+  font-size: 12px;
+  letter-spacing: -1px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__title, .rl-relation-panel__title) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--rl-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__close, .rl-relation-panel__close) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__close:hover, .rl-relation-panel__close:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+/* ---- 标签面板 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel) {
+  display: flex;
+  flex-direction: column;
+  width: 352px;
+  max-width: calc(100vw - 16px);
+  max-height: min(620px, calc(100vh - 24px));
+  overflow: hidden;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-l);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  box-shadow: var(--rl-shadow-l);
+  font-family: var(--rl-font-ui);
+  font-size: 12.5px;
+  user-select: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__body, .rl-relation-panel__body) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__label, .rl-relation-panel__label) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--rl-space-2);
+  color: var(--rl-text);
+  font-size: var(--rl-fs-2xs);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__hint, .rl-relation-panel__hint) {
+  color: var(--rl-text-faint);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__subhint) {
+  margin: -4px 0 0;
+  color: var(--rl-text-muted);
+  font-size: 10.5px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__link) {
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-accent);
+  font: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__link:hover) {
+  background: var(--rl-accent-wash);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weights) {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-paper-sink);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weight-btn) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 3px;
+  border: 1px solid transparent;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms var(--rl-ease), border-color 140ms var(--rl-ease), color 140ms var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weight-btn:hover) {
+  color: var(--rl-text);
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weight-btn.is-active) {
+  color: var(--rl-text);
+  font-weight: 600;
+  border-color: var(--rl-accent-line);
+  background: var(--rl-accent-soft);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weight-btn.is-active.is-core, .rl-tag-panel__weight-btn.is-active.is-key) {
+  border-color: color-mix(in srgb, var(--lw-cyan) 68%, transparent);
+  background: color-mix(in srgb, var(--lw-cyan) 16%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weights.is-compact) :where(.rl-tag-panel__weight-btn) {
+  padding: 3px 2px;
+  font-size: 10.5px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weight-label) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__box, .rl-relation-panel__box) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__grid) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card-wrap) {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card) {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 16px 3px 6px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease), opacity var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card:not(.is-on)) {
+  opacity: 0.55;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card.is-on) {
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 42%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card:hover) {
+  opacity: 1;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card-wi) {
+  flex: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card-name) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card-edit) {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.55;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card-edit:hover, .rl-tag-panel__card-edit.is-active) {
+  opacity: 1;
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__empty, .rl-relation-panel__empty) {
+  padding: 10px 8px;
+  color: var(--rl-text-faint);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.6;
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__tag-editor) {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--rl-border);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__tag-editor-head) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--rl-text-muted);
+  font-size: 10.5px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__more) {
+  align-self: center;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__more:hover) {
+  color: var(--rl-text);
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__create) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__input) {
+  flex: 1 1 auto;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tag-panel__message) {
+  margin: 0;
+  color: var(--rl-danger);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.5;
+}
+
+/* ---- 关系面板 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel) {
+  display: flex;
+  flex-direction: column;
+  width: 384px;
+  max-width: calc(100vw - 16px);
+  max-height: min(640px, calc(100vh - 24px));
+  overflow: hidden;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-l);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  box-shadow: var(--rl-shadow-l);
+  font-family: var(--rl-font-ui);
+  font-size: 12.5px;
+  user-select: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__search) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg);
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__search:focus-within) {
+  border-color: var(--rl-accent);
+  box-shadow: var(--rl-focus-ring);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__search-input) {
+  flex: 1 1 auto;
+  min-height: 28px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  outline: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__searching) {
+  flex: none;
+  color: var(--rl-text-faint);
+  font-size: 10.5px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__results) {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg);
+  box-shadow: var(--rl-shadow);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__candidate) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__candidate:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__cand-main) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__cand-title) {
+  overflow: hidden;
+  font-size: var(--rl-fs-xs);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__cand-sub) {
+  overflow: hidden;
+  color: var(--rl-text-muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__cand-empty) {
+  padding: 10px 8px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.6;
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__picked) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--rl-accent-line);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-accent-wash);
+  color: var(--rl-text);
+  font-size: var(--rl-fs-xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__picked-title) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__picked-kind) {
+  flex: none;
+  color: var(--rl-text-muted);
+  font-size: 10.5px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__picked-clear) {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__picked-clear:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__chips) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__chip) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-pill);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__chip:hover) {
+  color: var(--rl-text);
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__chip.is-on) {
+  color: var(--rl-accent);
+  border-color: var(--rl-accent-line);
+  background: var(--rl-accent-wash);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__chip-reverse) {
+  color: var(--rl-text-faint);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__row2) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__error) {
+  margin: 0;
+  color: var(--rl-danger);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.5;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__actions) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rl-space-2);
+  margin-top: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-relation-panel__direction-hint) {
+  color: var(--rl-text-faint);
+  font-size: 10.5px;
+}
+
+/* ---- 关系行（DetailView / ReferencesPane / RelationPanel 共用） ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-rows) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: var(--rl-radius-s);
+  color: var(--rl-text);
+  font-size: 12.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--rl-motion-fast) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row:hover, .rl-rel-row.is-on) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row:focus-visible) {
+  box-shadow: 0 0 0 1px var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row.is-static) {
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row.is-unresolved) :where(.rl-rel-row__other) {
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row__kind) {
+  flex: none;
+  max-width: 132px;
+  border-radius: var(--rl-radius-s);
+  line-height: 17px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row__kind-label) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row__dir) {
+  flex: none;
+  color: var(--rl-text-faint);
+  font-size: var(--rl-fs-2xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row__other) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 200px;
+  overflow: hidden;
+  color: var(--rl-text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row__stale) {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--rl-border-strong);
+  border-radius: var(--rl-radius-s);
+  color: var(--rl-text-faint);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row__desc) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--rl-text-muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row__fill) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row__remove) {
+  flex: none;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row__remove:hover) {
+  color: var(--rl-text);
+  background: var(--rl-bg-active);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-row__go) {
+  flex: none;
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-rel-rows.is-compact) :where(.rl-rel-row) {
+  gap: 5px;
+  padding: 3px 5px;
+}
+
+/* ---- 双链选择器 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker) {
+  display: flex;
+  flex-direction: column;
+  max-height: min(460px, calc(100vh - 24px));
+  overflow: hidden;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-l);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  box-shadow: var(--rl-shadow-l);
+  font-family: var(--rl-font-ui);
+  font-size: 0.84rem;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__head) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px 7px;
+  border-bottom: 1px solid var(--rl-border);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__title) {
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__hint) {
+  margin-left: auto;
+  color: var(--rl-text-faint);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__search) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px 8px;
+  padding: 0 8px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg-secondary);
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__search:focus-within) {
+  border-color: var(--rl-accent);
+  box-shadow: var(--rl-focus-ring);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__input) {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 30px;
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  outline: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__clear) {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__list) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px 6px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__state) {
+  padding: 16px 10px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.7;
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__item) {
+  display: flex;
+  align-items: center;
+  gap: var(--rl-space-2);
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__item:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__item.is-active) {
+  border-color: var(--rl-accent-line);
+  background: var(--rl-accent-wash);
+  box-shadow: inset 2px 0 0 var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__icon) {
+  flex: none;
+  display: inline-flex;
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__body) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__name) {
+  overflow: hidden;
+  font-size: var(--rl-fs-xs);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__sub) {
+  overflow: hidden;
+  color: var(--rl-text-muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__kind) {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  color: var(--rl-text-muted);
+  font-size: 9.5px;
+  line-height: 16px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__create) :where(.rl-link-picker__name) {
+  color: var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__error) {
+  margin: 0;
+  padding: 5px 12px;
+  color: var(--rl-danger);
+  font-size: var(--rl-fs-2xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__foot) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rl-space-2);
+  padding: 7px 12px;
+  border-top: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+  color: var(--rl-text-faint);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-link-picker__replace) {
+  color: var(--rl-text-muted);
+  white-space: nowrap;
+}
+
+/* ---- 右键菜单 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-context-menu) {
+  min-width: 0;
+  max-height: min(620px, calc(100vh - 24px));
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-l);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  box-shadow: var(--rl-shadow-l);
+  font-family: var(--rl-font-ui);
+  font-size: 0.82rem;
+  user-select: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-head) {
+  padding: 4px 8px 6px;
+  overflow: hidden;
+  color: var(--rl-text-muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-title) {
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-item) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-item:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-item:disabled) {
+  opacity: 0.42;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-item.is-danger) {
+  color: var(--rl-danger);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-item.is-danger:hover:not(:disabled)) {
+  background: color-mix(in srgb, var(--rl-danger) 10%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-item-icon) {
+  display: inline-flex;
+  color: var(--rl-text-muted);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-hint) {
+  margin-left: auto;
+  color: var(--rl-text-faint);
+  font-family: var(--rl-font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-sep) {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--rl-border);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-formats) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 5px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-fmt) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-fmt:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-fmt:disabled) {
+  opacity: 0.42;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-fmt--wide) {
+  padding: 0 8px;
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-colors) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 3px 8px 6px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-colors__label) {
+  color: var(--rl-text-muted);
+  font-size: 0.7rem;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-colors__row) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-swatch) {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--rl-text) 22%, transparent);
+  border-radius: var(--rl-radius-s);
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-swatch:hover:not(:disabled)) {
+  transform: scale(1.08);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-swatch:disabled) {
+  opacity: 0.4;
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-swatch--reset) {
+  width: auto;
+  height: 20px;
+  padding: 0 6px;
+  border-color: var(--rl-border-strong);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-cm-swatch--reset:hover:not(:disabled)) {
+  color: var(--rl-text);
+  background: var(--rl-bg-hover);
+  transform: none;
+}
+
+/* ---- Peek 侧边预览 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-peek) {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: calc(100vw - 16px);
+  max-height: min(560px, calc(100vh - 24px));
+  overflow: hidden;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-l);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  box-shadow: var(--rl-shadow-l);
+  font-family: var(--rl-font-ui);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__head) {
+  justify-content: space-between;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__title) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--rl-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__head-actions) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__scroll) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 14px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__meta) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 4px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__kind) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__subtitle) {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--rl-text-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__heading) {
+  margin: 0 0 8px;
+  color: var(--rl-text);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__body) {
+  margin-bottom: 8px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__prose) {
+  margin-bottom: 8px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__para) {
+  margin: 0 0 0.6em;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-xs);
+  line-height: var(--rl-lh-relaxed);
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__note) {
+  padding: 8px 10px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__section-label) {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin: 12px 0 5px;
+  color: var(--rl-text);
+  font-size: var(--rl-fs-2xs);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__section-label small) {
+  color: var(--rl-text-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__children) {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__child) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__child:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__child-dot) {
+  flex: none;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__child-text) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__child-go) {
+  flex: none;
+  color: var(--rl-text-faint);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__counts) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 12px;
+  color: var(--rl-text-faint);
+  font-size: 10.5px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__hint) {
+  margin: 8px 0;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.7;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__missing, .rl-peek__error) {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--rl-border-strong);
+  border-radius: var(--rl-radius-m);
+  color: var(--rl-danger);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.6;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__foot) {
+  flex: none;
+  display: flex;
+  padding: 8px 12px;
+  border-top: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-peek__foot) :where(.rl-btn) {
+  flex: 1 1 auto;
+}
+
+/* ==========================================================================
+ * 12. 视觉导图（MapView / TreeMap）与检查器列
+ * ========================================================================== */
+
+:is(.rl-root, .rl-portal) :where(.rl-map) {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  color: var(--rl-text);
+  background: var(--rl-bg);
+  font-family: var(--rl-font-ui);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__state) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rl-space-2);
+  padding: 32px;
+  text-align: center;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__state-title) {
+  margin: 0;
+  color: var(--rl-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__state.is-error) :where(.rl-map__state-title) {
+  color: var(--rl-danger);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__state-desc) {
+  max-width: 44em;
+  margin: 0;
+  color: var(--rl-text-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__state-actions) {
+  display: flex;
+  align-items: center;
+  gap: var(--rl-space-2);
+  margin-top: 6px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__state-btn) {
+  min-height: 30px;
+  padding: 4px 14px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__state-btn:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__state-btn.is-primary) {
+  border-color: transparent;
+  background: var(--rl-accent);
+  color: var(--rl-on-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__state-btn.is-primary:hover) {
+  background: var(--rl-accent-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__spinner) {
+  width: 22px;
+  height: 22px;
+  border: 2px solid color-mix(in srgb, var(--rl-text-muted) 30%, transparent);
+  border-top-color: var(--rl-accent);
+  border-radius: 50%;
+  animation: rl-map-spin 0.9s linear infinite;
+}
+
+@keyframes rl-map-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---- 导图横幅与工具栏 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-map__banners) {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__banner) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rl-space-2);
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--rl-danger) 45%, transparent);
+  border-radius: var(--rl-radius-m);
+  background: color-mix(in srgb, var(--rl-danger) 10%, var(--rl-bg));
+  font-size: var(--rl-fs-xs);
+  line-height: 1.5;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__banner.is-warn) {
+  border-color: color-mix(in srgb, var(--rl-warning) 48%, transparent);
+  background: color-mix(in srgb, var(--rl-warning) 10%, var(--rl-bg));
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__banner-text) {
+  flex: 1 1 auto;
+  min-width: 180px;
+  color: var(--rl-text);
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__banner-btn) {
+  min-height: 24px;
+  padding: 2px 9px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__banner-btn:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__banner-btn.is-primary) {
+  border-color: var(--rl-accent-line);
+  color: var(--rl-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__toolbar) {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--rl-border);
+  background: var(--rl-bg-secondary);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__mode) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border: 1px solid var(--rl-accent-line);
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-accent-wash);
+  color: var(--rl-accent);
+  font-size: var(--rl-fs-xs);
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__group) {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 2px 9px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 130ms var(--rl-ease), border-color 130ms var(--rl-ease), color 130ms var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__group) :where(.rl-map__btn) {
+  border-color: transparent;
+  background: transparent;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__btn:hover:not(:disabled)) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__btn:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__btn.is-active) {
+  border-color: var(--rl-accent-line);
+  background: var(--rl-accent-soft);
+  color: var(--rl-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__btn.is-square) {
+  width: 26px;
+  padding: 2px 0;
+  font-size: 14px;
+  line-height: 1;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__btn.is-zoom) {
+  min-width: 54px;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__caret) {
+  font-size: 9px;
+  opacity: 0.7;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__fold-wrap) {
+  position: relative;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__fold-menu) {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg);
+  box-shadow: var(--rl-shadow-l);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__fold-item) {
+  display: flex;
+  align-items: center;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text);
+  font: inherit;
+  font-size: var(--rl-fs-xs);
+  line-height: 1.5;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__fold-item:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__fold-item.is-active) {
+  color: var(--rl-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__hint) {
+  max-width: 100%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__body) {
+  flex: 1 1 auto;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__stage) {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__empty-hint) {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 4;
+  max-width: min(420px, calc(100% - 140px));
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px dashed var(--rl-border-strong);
+  border-radius: var(--rl-radius-m);
+  background: color-mix(in srgb, var(--rl-bg) 88%, transparent);
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+  line-height: 1.6;
+  pointer-events: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__inspector) {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: var(--rl-map-inspector-w, 320px);
+  max-width: 44%;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--rl-border);
+  background: var(--rl-bg);
+  transition: width var(--rl-motion) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__inspector.is-collapsed) {
+  width: var(--rl-rail-w, 40px);
+  max-width: var(--rl-rail-w, 40px);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__rail) {
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--rl-space-2);
+  padding: 12px 0;
+  border: 0;
+  background: transparent;
+  color: var(--rl-text-muted);
+  font-family: inherit;
+  font-size: var(--rl-fs-xs);
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__rail:hover) {
+  background: var(--rl-bg-hover);
+  color: var(--rl-text);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-map__rail-text) {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.18em;
+  white-space: nowrap;
+}
+
+/* ---- 层级导图画布（TreeMap） ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-tm, .rl-tm-canvas) {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  color: var(--rl-text);
+  font-family: var(--rl-font-ui);
+  background-color: var(--rl-paper);
+  /* 纸感点阵：由文本变量派生，亮/暗一致克制 */
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    color-mix(in srgb, var(--rl-text-faint) 26%, transparent) 1px,
+    transparent 0
+  );
+  background-size: 22px 22px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm.is-panning) {
+  cursor: grabbing;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm.is-editing) {
+  cursor: default;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-inner) {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-edges) {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-edge) {
+  fill: none;
+  stroke: color-mix(in srgb, var(--rl-border-strong) 82%, transparent);
+  stroke-width: var(--rl-tm-edge-w, 1.35px);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.72;
+  transition: stroke var(--rl-motion) var(--rl-ease), opacity var(--rl-motion) var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-edge.is-root-edge) {
+  stroke: color-mix(in srgb, var(--rl-accent) 55%, var(--rl-border-strong));
+  opacity: 0.85;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-edge.is-active, .rl-tm-edge.is-hovered) {
+  stroke: var(--rl-accent);
+  stroke-width: var(--rl-tm-edge-active-w, 1.75px);
+  opacity: 0.96;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node) {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 0;
+  padding: 6px 13px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--rl-bg) 96%, var(--rl-text) 4%);
+  color: var(--rl-text);
+  outline: none;
+  cursor: default;
+  transition: background-color 150ms var(--rl-ease), border-color 150ms var(--rl-ease), box-shadow 150ms var(--rl-ease), opacity 150ms var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node.is-root) {
+  padding: 8px 14px;
+  border-color: color-mix(in srgb, var(--rl-accent) 26%, var(--rl-border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--rl-accent) 6%, var(--rl-bg));
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--rl-text) 10%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node.is-heading) {
+  border-left: 3px solid color-mix(in srgb, var(--rl-accent) 70%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node:hover, .rl-tm-node.is-hovered) {
+  border-color: color-mix(in srgb, var(--rl-accent) 34%, var(--rl-border));
+  background: color-mix(in srgb, var(--rl-accent) 5%, var(--rl-bg));
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node.is-active, .rl-tm-node.is-selected) {
+  border-color: color-mix(in srgb, var(--rl-accent) 78%, var(--rl-border));
+  background: color-mix(in srgb, var(--rl-accent) 13%, var(--rl-bg));
+  box-shadow: 0 0 0 2.5px var(--rl-accent-ring), 0 8px 22px color-mix(in srgb, var(--rl-text) 14%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node.is-editing) {
+  border-color: var(--rl-accent);
+  box-shadow: 0 0 0 2px var(--rl-accent-ring);
+  cursor: text;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node.is-dragging) {
+  opacity: 0.45;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node.is-drop-before) {
+  box-shadow: 0 -3px 0 0 var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node.is-drop-after) {
+  box-shadow: 0 3px 0 0 var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node.is-drop-inside) {
+  outline: 2px solid var(--rl-accent);
+  outline-offset: 3px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-content) {
+  flex: 0 0 auto;
+  min-width: 0;
+  font-size: var(--rl-fs-s);
+  font-weight: 400;
+  line-height: 1.62;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node.is-root, .rl-tm-node.is-heading) :where(.rl-tm-content) {
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node.is-empty, .rl-tm-center.is-empty) :where(.rl-tm-content) {
+  color: var(--rl-text-faint);
+  font-weight: 400;
+  opacity: 0.78;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-content.is-placeholder) {
+  color: var(--rl-text-faint);
+  font-style: italic;
+}
+
+/* 非编辑态纯文本卡片最多 3 行，避免超长条目撑爆布局（含图片的卡片不裁剪） */
+:is(.rl-root, .rl-portal) :where(.rl-tm-node:not(.is-editing), .rl-tm-center:not(.is-editing)) :where(.rl-tm-content:not(:has(img))) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-content) :where(img.rl-image) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node) :where(.rl-tm-content) {
+  cursor: inherit;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node[data-side='left']:not(.is-editing)) :where(.rl-tm-content) {
+  text-align: right;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-fold) {
+  position: absolute;
+  top: calc(50% - 10px);
+  right: -10px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--rl-accent) 62%, transparent);
+  border-radius: 50%;
+  background: var(--rl-bg);
+  color: var(--rl-accent);
+  font-family: inherit;
+  font-size: var(--rl-fs-2xs);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--rl-text) 16%, transparent);
+  transition: transform 140ms var(--rl-ease), background-color 140ms var(--rl-ease), border-color 140ms var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node[data-side='left']) > :where(.rl-tm-fold) {
+  left: -10px;
+  right: auto;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-fold:hover) {
+  transform: scale(1.08);
+  background: color-mix(in srgb, var(--rl-accent) 14%, var(--rl-bg));
+  border-color: var(--rl-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-fold.is-collapsed) {
+  border-color: var(--rl-accent);
+  background: var(--rl-accent);
+  color: var(--rl-on-accent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-handle) {
+  position: absolute;
+  top: calc(50% - 6px);
+  left: -7px;
+  z-index: 3;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 1.75px solid var(--rl-accent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--rl-accent) 16%, var(--rl-bg));
+  box-shadow: 0 0 0 3px var(--rl-accent-soft);
+  opacity: 0;
+  transform: scale(0.82);
+  cursor: grab;
+  touch-action: none;
+  transition: opacity 140ms var(--rl-ease), transform 140ms var(--rl-ease), background-color 140ms var(--rl-ease), box-shadow 140ms var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node[data-side='left']) > :where(.rl-tm-handle) {
+  left: auto;
+  right: -7px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node:hover, .rl-tm-node:focus-within, .rl-tm-node.is-hovered) > :where(.rl-tm-handle) {
+  opacity: 1;
+  transform: scale(1);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-handle:hover) {
+  transform: scale(1.12);
+  background: color-mix(in srgb, var(--rl-accent) 34%, var(--rl-bg));
+  box-shadow: 0 0 0 4px var(--rl-accent-ring);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-handle:active) {
+  cursor: grabbing;
+}
+
+/* ---- 工作中心卡片（设定集总览 / 聚焦条目） ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center) {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  min-width: 120px;
+  padding: 10px 20px;
+  border: 1px solid color-mix(in srgb, var(--rl-accent) 62%, var(--rl-border));
+  border-radius: var(--rl-radius-pill);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--rl-accent) 20%, var(--rl-paper)),
+    color-mix(in srgb, var(--rl-accent) 7%, var(--rl-paper))
+  );
+  color: var(--rl-text);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--rl-text) 16%, transparent);
+  text-align: center;
+  outline: none;
+  cursor: default;
+  transition: border-color 150ms var(--rl-ease), box-shadow 150ms var(--rl-ease), background-color 150ms var(--rl-ease);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center.is-focus) {
+  align-items: stretch;
+  min-width: 180px;
+  padding: 8px 14px 10px;
+  border-radius: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center.is-focus.is-active) {
+  border-color: var(--rl-accent);
+  box-shadow: 0 0 0 2.5px var(--rl-accent-soft), 0 8px 24px color-mix(in srgb, var(--rl-text) 18%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center.is-editing) {
+  border-radius: 12px;
+  cursor: text;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center.is-drop-inside) {
+  outline: 2px solid var(--rl-accent);
+  outline-offset: 4px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center__head) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center__eyebrow) {
+  color: var(--rl-text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center__title) {
+  max-width: 280px;
+  font-size: var(--rl-fs-m);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center__meta) {
+  color: var(--rl-text-muted);
+  font-size: 10.5px;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center__exit) {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--rl-accent-line);
+  border-radius: var(--rl-radius-pill);
+  background: transparent;
+  color: var(--rl-accent);
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center__exit:hover) {
+  background: var(--rl-accent-soft);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-center) :where(.rl-tm-content) {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.55;
+  text-align: start;
+}
+
+/* ---- 卡片内联编辑器 + 固定在顶部的格式工具条 ---- */
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-editor) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-input) {
+  min-width: 140px;
+  min-height: 1.62em;
+  outline: none;
+  cursor: text;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: inherit;
+  font-size: var(--rl-fs-s);
+  font-weight: 400;
+  line-height: 1.62;
+  text-align: start;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-node.is-root, .rl-tm-center) :where(.rl-tm-input) {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-dock) {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 6;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-dock__bar) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 5px 6px;
+  border: 1px solid var(--rl-border);
+  border-radius: 10px;
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  box-shadow: var(--rl-shadow-l);
+  pointer-events: auto;
+  user-select: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-tool) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--rl-fs-xs);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-tool:hover) {
+  background: var(--rl-bg-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-tool.is-bold) {
+  font-weight: 700;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-tool.is-italic) {
+  font-style: italic;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-tool.is-underline) {
+  text-decoration: underline;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-tool.is-strike) {
+  text-decoration: line-through;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-tool.is-primary) {
+  background: var(--rl-accent);
+  color: var(--rl-on-accent);
+  font-weight: 600;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-tool.is-primary:hover) {
+  background: var(--rl-accent-hover);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-dock__label) {
+  padding: 0 2px;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-2xs);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-dock__sep) {
+  display: inline-block;
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--rl-border);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-swatch) {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--rl-border);
+  border-radius: 5px;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--rl-fs-2xs);
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-swatch.is-bg) {
+  border-color: color-mix(in srgb, var(--rl-text) 22%, transparent);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-swatch:hover) {
+  transform: scale(1.08);
+  box-shadow: 0 0 0 2px var(--rl-accent-ring);
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm-empty) {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: var(--rl-radius-pill);
+  background: color-mix(in srgb, var(--rl-bg) 86%, transparent);
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+  pointer-events: none;
+}
+
+/* 拖拽标签（Teleport 到 body：根节点自身即 .rl-root.rl-portal.rl-tm-drag-label） */
+.rl-portal:where(.rl-tm-drag-label) {
+  position: fixed;
+  z-index: var(--rl-z-drag, 1300);
+  max-width: 240px;
+  padding: 5px 10px;
+  overflow: hidden;
+  border: 1px solid var(--rl-accent);
+  border-radius: var(--rl-radius-s);
+  background: var(--rl-bg);
+  color: var(--rl-text);
+  box-shadow: var(--rl-shadow-l);
+  font-family: var(--rl-font-ui);
+  font-size: var(--rl-fs-xs);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+ * 13. 纸感内容区（仅作用于组件未声明背景的滚动容器，组件 scoped 背景优先）
+ * ========================================================================== */
+
+:is(.rl-root, .rl-portal) :where(.rl-write__scroll, .rl-detail__reader, .rl-sibling__entries, .rl-inspector__scroll, .rl-refs__scroll, .rl-peek__scroll) {
+  background-color: var(--rl-paper);
+  background-image: linear-gradient(180deg, var(--rl-paper-edge), transparent 26px);
+  background-repeat: no-repeat;
+  background-size: 100% 26px;
+}
+
+/* ==========================================================================
+ * 14. 滚动条（插件作用域内细滚动条；组件 `scrollbar-width: none` 等规则优先级更高）
+ * ========================================================================== */
+
+.rl-root,
+.rl-portal,
+:is(.rl-root, .rl-portal) :where(*) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--rl-scrollbar-thumb) transparent;
+}
+
+:is(.rl-root, .rl-portal) ::-webkit-scrollbar {
+  width: var(--rl-scrollbar-w, 8px);
+  height: var(--rl-scrollbar-w, 8px);
+}
+
+:is(.rl-root, .rl-portal) ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:is(.rl-root, .rl-portal) ::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-scrollbar-thumb);
+  background-clip: content-box;
+}
+
+:is(.rl-root, .rl-portal) ::-webkit-scrollbar-thumb:hover {
+  background: var(--rl-scrollbar-thumb-hover);
+  background-clip: content-box;
+}
+
+:is(.rl-root, .rl-portal) ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* 主要滚动区预留槽位，避免内容增减时横向抖动（组件已声明时由其 scoped 规则接管） */
+:is(.rl-root, .rl-portal) :where(.rl-write__scroll, .rl-detail__reader, .rl-inspector__scroll, .rl-refs__scroll, .rl-peek__scroll, .rl-sibling__entries, .rl-nav-pane__body) {
+  scrollbar-gutter: stable;
+}
+
+/* ==========================================================================
+ * 15. 1000+ 节点大纲的低风险渲染优化（不改变布局，不引入虚拟化依赖）
+ * - 行级 content-visibility + contain-intrinsic-size：屏幕外行跳过渲染，滚动条按 30px 估算不跳动；
+ * - 列表/内层 contain: layout style：隔离行内样式/布局影响，不裁剪内容（无 paint containment）；
+ * - 拖拽期间关闭行过渡，避免让位动画与落点指示互相抖动；
+ * - 导图平移时才对缩放层启用 will-change，平时释放 GPU 层。
+ * ========================================================================== */
+
+:is(.rl-root, .rl-portal) :where(.rl-row) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
+  contain-intrinsic-block-size: auto 30px;
+  overflow-anchor: auto;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__list) {
+  contain: layout style;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__inner) {
+  contain: layout style;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-write__scroll.is-dragging-list) :where(.rl-row) {
+  transition: none;
+}
+
+:is(.rl-root, .rl-portal) :where(.rl-tm.is-panning) :where(.rl-tm-inner) {
+  will-change: transform;
+  contain: layout style;
+}
+
+/* ==========================================================================
+ * 16. 响应式：窄屏 ≤1099px（抽屉 + 40px 细轨）、≤860px、≤640px
+ *     LoreShell / LoreView 通过 ResizeObserver 打 .is-narrow；这里同时提供媒体查询兜底。
+ * ========================================================================== */
+
+/* 窄档：主区留出 40px 常驻细轨；抽屉覆盖在 .rl-body 上（见 §3 .rl-drawer-host） */
+.rl-shell.is-narrow .rl-main {
+  min-width: 0;
+}
+
+.rl-shell.is-narrow :where(.rl-refs-host.is-overlay) {
+  top: 6px;
+  right: 6px;
+  bottom: 34px;
+  width: min(340px, calc(100% - 12px));
+}
+
+.rl-shell.is-narrow .rl-foot {
+  gap: 6px;
+  padding: 4px 10px;
+}
+
+.rl-shell.is-narrow .rl-foot__brand {
+  display: none;
+}
+
+.rl-shell.is-narrow .rl-foot__hints {
+  gap: var(--rl-space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.rl-view-root.is-narrow {
+  --rl-rail-w: 40px;
+}
+
+/* 媒体查询兜底：即使宿主未打 .is-narrow，窄窗口下也收紧留白，避免横向溢出 */
+@media (max-width: 1099px) {
+  :is(.rl-root, .rl-portal) :where(.rl-header) {
+    flex-wrap: wrap;
+    gap: var(--rl-space-2);
+    padding: 8px 10px;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-header__actions) {
+    gap: 4px;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-write-toolbar) {
+    gap: 2px;
+    padding: 4px 8px;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-detail__reader) {
+    padding: 16px 16px 24px;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-sibling__head) {
+    padding: 14px 14px 10px;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-sibling__entry) {
+    padding: 12px 14px;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-detail__toolbar, .rl-detail__footer) {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-map__inspector) {
+    width: min(var(--rl-map-inspector-w, 320px), 44%);
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-drawer) {
+    flex-basis: min(320px, 86%);
+    width: min(320px, 86%);
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-nav-pane__head) {
+    padding: 12px 12px 0;
+  }
+}
+
+@media (max-width: 860px) {
+  :is(.rl-root, .rl-portal) :where(.rl-write__keys) {
+    display: none;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-map__hint) {
+    display: none;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-map__inspector) {
+    width: 264px;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-detail__toolbar) :where(.rl-btn) {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-detail__context) {
+    flex: 1 1 auto;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-relation-panel__row2) {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  :is(.rl-root, .rl-portal) :where(.rl-header__btn-label, .rl-header__popover-desc) {
+    display: none;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-header__btn) {
+    padding: 4px 8px;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-tag-panel__grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-tag-panel__weights) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-detail__title) {
+    font-size: 22px;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-tb-count) {
+    margin-left: 0;
+  }
+}
+
+/* 触屏 / 无悬停：行尾操作与导图拖拽手柄常显，避免无法操作 */
+@media (hover: none) {
+  :is(.rl-root, .rl-portal) :where(.rl-row__actions) {
+    opacity: 1;
+  }
+
+  :is(.rl-root, .rl-portal) :where(.rl-tm-handle) {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ==========================================================================
+ * 17. 减少动效 prefers-reduced-motion
+ *
+ * 说明：这里必须使用 !important —— 组件 scoped 选择器（0,2,0+）最高，
+ * 而本文件是 0,1,0 的全局兜底层；无障碍偏好属于「用户强制覆盖」，
+ * 按 CONTRACTS §6.1「不使用 !important（除非有注释说明的宿主覆盖）」的唯一例外处理。
+ * ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.rl-root, .rl-portal),
+  :is(.rl-root, .rl-portal) *,
+  :is(.rl-root, .rl-portal) *::before,
+  :is(.rl-root, .rl-portal) *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* 旋转类加载指示器直接停转（静态环仍可见），避免无限微动画 */
+  :is(.rl-root, .rl-portal) :where(.rl-spinner, .rl-map__spinner) {
+    animation: none !important;
+  }
+
+  /* 揭示闪烁直接取消动画（组件在计时结束后会移除 .is-reveal-flash） */
+  :is(.rl-root, .rl-portal) :where(.rl-row.is-reveal-flash) {
+    animation: none !important;
+  }
+
+  /* 抽屉 / 浮层过渡改为纯显隐 */
+  :is(.rl-root, .rl-portal) :where(.rl-drawer-enter-from, .rl-drawer-leave-to) :where(.rl-drawer) {
+    transform: none !important;
+  }
+}
+

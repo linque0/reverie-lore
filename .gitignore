@@ -1,0 +1,16 @@
+# 依赖与构建产物
+node_modules/
+dist/
+coverage/
+
+# 安装脚本备份与验证临时目录（不入库）
+.install-backup/
+.tmp-*/
+
+# 本机代理/工作流运行状态（不入库）
+.mimosa/
+
+# 日志与系统文件
+*.log
+.DS_Store
+Thumbs.db
