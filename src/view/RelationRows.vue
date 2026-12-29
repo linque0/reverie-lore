@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 关联关系行（纯展示组件，移植自桌面端 `src/components/LoreRelRows.vue`）。
  *
  * 行结构：[类型 pill（同色胶囊 + 图标）] [方向 →/←] [对端标题] [描述] [填充] [× 或跳转图标]。
- * 使用方（阅读视图 / 链接与引用面板 / 关系设置面板）各自决定 pick / remove 的处理：
+ * 使用方（链接与引用面板 / 关系设置面板 / 摘要列）各自决定 pick / remove 的处理：
  * - pick(view)：点击行（跳转 / 切换详情）；调用方传 `clickable=false` 时行不可点；
  * - remove(id)：行尾 ×（仅 `removable`）；由调用方调 `store.removeRelation(id)`；
  * - hover(view | null)：悬停联动（供调用方回传 `hoverId` 做跨列表高亮）。
@@ -61,7 +62,7 @@ const props = withDefaults(
   defineProps<{
     /** 关系视图列表（出向在前、入向在后，来自 `relationsOf` / `state.activeRelations`）。 */
     items?: LoreRelationView[]
-    /** 紧凑模式：不显示行尾「跳转」图标（行尾悬停浮层等窄场景）。 */
+    /** 紧凑模式：不显示行尾「跳转」图标（窄面板）。 */
     compact?: boolean
     /** 可删除：行尾显示 ×。 */
     removable?: boolean
@@ -69,7 +70,7 @@ const props = withDefaults(
     clickable?: boolean
     /** 预聚焦的关系 id（关系面板 focusRelationId）：高亮该关系的行。 */
     focusId?: string | null
-    /** 外部联动高亮的关系 id（例如阅读视图/引用面板的悬停联动）。 */
+    /** 外部联动高亮的关系 id（例如引用面板 / 摘要列的悬停联动）。 */
     hoverId?: string | null
   }>(),
   {
@@ -120,7 +121,7 @@ function otherLabel(view: LoreRelationView): string {
   return view.otherTitle || relKindLabel(view.other.kind)
 }
 
-/** 行 tooltip：类型 · 对端标题 · 对端副标题 · 描述；失效目标追加提示。 */
+/** 行的读屏说明：类型 · 对端标题 · 对端副标题 · 描述；失效目标追加提示。 */
 function rowTitle(view: LoreRelationView): string {
   const parts: string[] = []
   if (view.label) parts.push(view.label)
@@ -172,14 +173,13 @@ function onLeave(view: LoreRelationView): void {
       }"
       :data-relation-id="view.relation.id"
       :data-direction="view.direction"
-      :title="rowTitle(view)"
+      :aria-description="rowTitle(view)"
       :role="clickable ? 'button' : undefined"
       :tabindex="clickable ? 0 : undefined"
-      :aria-label="rowAria(view)"
-      :aria-disabled="clickable ? undefined : 'true'"
+      v-label="rowAria(view)"
       @click="pick(view)"
-      @keydown.enter.prevent="pick(view)"
-      @keydown.space.prevent="pick(view)"
+      @keydown.enter.self.prevent="pick(view)"
+      @keydown.space.self.prevent="pick(view)"
       @mouseenter="onEnter(view)"
       @mouseleave="onLeave(view)"
     >
@@ -192,7 +192,7 @@ function onLeave(view: LoreRelationView): void {
       <span
         v-if="!view.resolved"
         class="rl-rel-row__stale"
-        title="目标已失效（可在关系面板中删除该关系）"
+        aria-description="目标已失效（可在关系面板中删除该关系）"
       >失效</span>
       <span v-if="view.description" class="rl-rel-row__desc">{{ view.description }}</span>
       <span class="rl-rel-row__fill" aria-hidden="true" />
@@ -200,8 +200,7 @@ function onLeave(view: LoreRelationView): void {
         v-if="removable"
         type="button"
         class="rl-rel-row__remove"
-        title="删除该关系"
-        aria-label="删除该关系"
+        v-label="'解除与「' + otherLabel(view) + '」的' + view.label + '关系'"
         @click.stop="remove(view)"
       >×</button>
       <OIcon v-else-if="!compact" class="rl-rel-row__go" name="external" :size="11" />

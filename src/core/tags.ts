@@ -7,6 +7,7 @@
 
 import { MAX_TAG_LENGTH, MAX_TAGS_PER_NODE } from './constants'
 import { fnv1a32 } from './hash'
+import type { LoreDocument } from './types'
 
 /** 7 色固定色板（顺序与桌面端 `TAG_PALETTE` 一致）。 */
 export const TAG_PALETTE: readonly string[] = Object.freeze([
@@ -33,14 +34,24 @@ export function tagColor(name: string): string {
  * 同时容忍 `# 标签` 这类带空白的写法（去 `#` 后再 trim）。
  */
 export function normalizeTagName(name: string): string {
-  const raw = String(name ?? '').trim()
-  if (!raw) return ''
-  const text = raw
-    .replace(/^#+\s*/, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-  if (!text) return ''
-  return text.slice(0, MAX_TAG_LENGTH)
+  return cleanTagInput(name).slice(0, MAX_TAG_LENGTH)
+}
+
+/** 面板在保存前检查长度，避免长名称被悄悄截断。 */
+export function cleanTagInput(name: string): string {
+  return String(name ?? '').trim().replace(/^#+\s*/, '').replace(/\s+/g, ' ')
+}
+
+/** 合并标签库与历史节点中单独保存的标签。筛选时不必重新遍历文档。 */
+export function collectTagPool(docs: readonly LoreDocument[], names: readonly string[]) {
+  const usage = new Map(names.map(name => [name, 0]))
+  for (const doc of docs) {
+    for (const node of doc.nodes) {
+      for (const tag of node.tags) usage.set(tag, (usage.get(tag) ?? 0) + 1)
+    }
+  }
+  return Array.from(usage, ([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN'))
 }
 
 /**

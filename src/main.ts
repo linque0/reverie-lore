@@ -25,11 +25,13 @@
  */
 
 import {
+  MarkdownView,
   Notice,
   Plugin,
   PluginSettingTab,
   Setting,
   TFile,
+  type Editor,
   type WorkspaceLeaf,
 } from 'obsidian'
 import type { LoreStore, VaultEventPayload } from './core/contracts'
@@ -45,14 +47,16 @@ import { createLoreStore } from './store/lore-store'
 import { ObsidianVaultAdapter } from './store/vault-io'
 import { LoreView, VIEW_TYPE_LORE } from './view/LoreView'
 import { NewSettingDocumentModal } from './view/plugin-services'
+import { nodeAtLine } from './view/common/vault-links'
+import { HOVER_SOURCE, LoreSwitcher, captureInsertion, insertSettingLink, jumpToSetting } from './view/workbench'
 import './styles/main.css'
 
 const PLUGIN_ID = 'reverie-lore'
 
 const VIEW_LABELS: Record<LoreViewMode, string> = {
   write: '节点大纲',
-  detail: '阅读视图',
   map: '视觉导图',
+  orbit: '关系图谱',
 }
 
 function errorMessage(error: unknown): string {
@@ -112,6 +116,7 @@ export default class ReverieLorePlugin extends Plugin {
     // 3) 注册视图 / 设置页 / Ribbon / 命令 / 文件菜单
     this.registerWorkbenchView()
     this.registerSettingsTab()
+    this.registerHoverLinkSource(HOVER_SOURCE, { display: '空想书典 · 设定', defaultMod: true })
     this.registerCommands()
     this.registerFileMenu()
 
@@ -304,7 +309,86 @@ export default class ReverieLorePlugin extends Plugin {
     this.addSettingTab(tab)
   }
 
+  newLoreDocument(): void {
+    this.runAction(() => this.commandNewSettingDocument())
+  }
+
+  quickSwitch(): void {
+    this.runAction(async () => {
+      const store = await this.ensureStoreReady()
+      if (!store || this.unloaded) return
+      if (store.state.status !== 'ready') return this.notifyNotReady(store)
+      new LoreSwitcher(this.app, store, (target) => {
+        this.runAction(async () => {
+          if (this.unloaded || this.store !== store) return
+          if (!this.app.workspace.getActiveViewOfType(LoreView)) await this.activateLoreView()
+          if (!this.unloaded && this.store === store) jumpToSetting(store, target)
+        })
+      }).open()
+    })
+  }
+
+  private insertSetting(editor: Editor, current: () => string | undefined) {
+    const path = current()
+    const store = this.store
+    if (!path || !store || store.state.status !== 'ready') return this.notify('请先打开正文并等待设定加载完成')
+    const target = captureInsertion(editor, path, current)
+    new LoreSwitcher(this.app, store, item => {
+      this.runAction(async () => {
+        if (this.unloaded || store !== this.store) return
+        await insertSettingLink(this.app, store, item, target)
+      })
+    }, true).open()
+  }
+
   private registerCommands(): void {
+    this.addCommand({
+      id: 'insert-setting-reference', name: '插入设定引用',
+      editorCallback: (editor, ctx) => this.insertSetting(editor, () => ctx.file?.path),
+    })
+    this.addCommand({
+      id: 'toggle-branch', name: '进入或返回设定分支',
+      checkCallback: checking => {
+        const host = this.app.workspace.getActiveViewOfType(LoreView)?.workbench
+        const node = this.store?.state.activeNode
+        if (!host || (!node && !host.branch.value)) return false
+        if (!checking) {
+          if (host.branch.value) host.leaveBranch()
+          else if (node) host.enterBranch(node.docPath, node.uid)
+        }
+        return true
+      },
+    })
+    this.addCommand({
+      id: 'toggle-outline-layout',
+      name: '切换大纲布局（居中 / 靠左）',
+      checkCallback: checking => {
+        const host = this.app.workspace.getActiveViewOfType(LoreView)?.workbench
+        if (!host || this.store?.state.view !== 'write') return false
+        if (!checking) host.toggleOutlineLayout()
+        return true
+      },
+    })
+    this.addCommand({ id: 'quick-switch-setting', name: '快速跳转到设定集或条目', callback: () => this.quickSwitch() })
+    for (const [action, name] of [
+      ['focus', '切换专注模式'], ['tab', '在新标签页打开源笔记'],
+      ['split', '在右侧打开源笔记'], ['copy', '复制当前设定链接（条目缺少块 ID 时生成）'],
+    ] as const) {
+      this.addCommand({
+        id: 'workbench-' + action,
+        name,
+        checkCallback: checking => {
+          const view = this.app.workspace.getActiveViewOfType(LoreView)?.workbench
+          if (!view || (action !== 'focus' && !this.store?.state.activeDocPath)) return false
+          if (!checking) {
+            if (action === 'focus') view.toggleFocus()
+            else void view.source(action)
+          }
+          return true
+        },
+      })
+    }
+
     this.addCommand({
       id: 'open-workbench',
       name: '打开设定工作台',
@@ -320,7 +404,9 @@ export default class ReverieLorePlugin extends Plugin {
         const docPath = this.resolveActiveSettingNotePath()
         if (!docPath) return false
         if (!checking) {
-          this.runAction(() => this.openSettingNoteInWorkbench(docPath))
+          const editor = this.app.workspace.getActiveViewOfType(MarkdownView)?.editor
+          const line = editor?.getCursor().line
+          this.runAction(() => this.openSettingNoteInWorkbench(docPath, line))
         }
         return true
       },
@@ -337,9 +423,7 @@ export default class ReverieLorePlugin extends Plugin {
     this.addCommand({
       id: 'new-setting-document',
       name: '新建设定集',
-      callback: () => {
-        this.runAction(() => this.commandNewSettingDocument())
-      },
+      callback: () => this.newLoreDocument(),
     })
 
     this.addCommand({
@@ -350,13 +434,6 @@ export default class ReverieLorePlugin extends Plugin {
       },
     })
     this.addCommand({
-      id: 'switch-view-detail',
-      name: '切换视图：阅读视图',
-      callback: () => {
-        this.runAction(() => this.commandSwitchView('detail'))
-      },
-    })
-    this.addCommand({
       id: 'switch-view-map',
       name: '切换视图：视觉导图',
       callback: () => {
@@ -364,6 +441,13 @@ export default class ReverieLorePlugin extends Plugin {
       },
     })
 
+    this.addCommand({
+      id: 'switch-view-orbit',
+      name: '切换视图：关系图谱',
+      callback: () => {
+        this.runAction(() => this.commandSwitchView('orbit'))
+      },
+    })
     this.addCommand({
       id: 'toggle-references-pane',
       name: '打开/关闭链接与引用',
@@ -382,6 +466,15 @@ export default class ReverieLorePlugin extends Plugin {
   }
 
   private registerFileMenu(): void {
+    this.registerEvent(this.app.workspace.on('editor-menu', (menu, editor, info) => {
+      const path = info.file?.path
+      if (path) menu.addItem(i => i.setTitle('插入设定引用').setIcon('book-open')
+        .onClick(() => this.insertSetting(editor, () => info.file?.path)))
+      if (!path || !this.isSettingNote(path)) return
+      const line = editor.getCursor().line
+      menu.addItem(i => i.setTitle('在设定大纲中定位此行').setIcon('list-tree')
+        .onClick(() => this.runAction(() => this.openSettingNoteInWorkbench(path, line))))
+    }))
     // 文件菜单：设定文件夹内的 Markdown 笔记增加「在设定工作台中打开」
     this.registerEvent(
       this.app.workspace.on('file-menu', (menu, file) => {
@@ -411,7 +504,7 @@ export default class ReverieLorePlugin extends Plugin {
   }
 
   /** 在设定工作台中打开指定设定笔记（必要时先按外部新建重载该篇）。 */
-  private async openSettingNoteInWorkbench(docPath: string): Promise<void> {
+  private async openSettingNoteInWorkbench(docPath: string, line?: number): Promise<void> {
     const store = await this.ensureStoreReady()
     if (!store || this.unloaded) return
     await this.activateLoreView()
@@ -420,7 +513,11 @@ export default class ReverieLorePlugin extends Plugin {
     }
     if (this.unloaded || this.store !== store) return
     if (store.state.docsByPath[docPath]) {
-      store.selectDocument(docPath)
+      const node = line === undefined ? null : nodeAtLine(store.state.indexes[docPath]?.live ?? [], line)
+      if (node) {
+        store.clearSearch()
+        store.selectNode(docPath, node.uid, { switchView: 'write', reveal: true })
+      } else store.selectDocument(docPath)
       this.logDebug('在设定工作台中打开', { docPath })
     } else {
       this.notify(`无法在工作台中打开：${docPath}（未找到该设定笔记）`)
@@ -439,10 +536,10 @@ export default class ReverieLorePlugin extends Plugin {
       this.notify('尚未找到设定集，请先执行「新建设定集」创建一篇设定笔记。')
       return
     }
-    await this.activateLoreView()
+    const view = this.app.workspace.getActiveViewOfType(LoreView) ?? (await this.activateLoreView())?.view
     if (this.unloaded) return
     // addRoot 走文档级追加位（含根 heading 的文档落入最后一个根 heading 的末尾子树），保证 Markdown 可表达
-    const uid = store.addRoot(docPath)
+    const uid = view instanceof LoreView && view.workbench ? view.workbench.append(docPath) : store.addRoot(docPath)
     if (!uid) {
       this.notify('无法在该设定集中新建设定节点：目标位置在 Markdown 中无法表示。')
       return
@@ -484,8 +581,11 @@ export default class ReverieLorePlugin extends Plugin {
   private async commandToggleReferences(): Promise<void> {
     const store = await this.ensureStoreReady()
     if (!store || this.unloaded) return
-    await this.activateLoreView()
-    const next = !store.state.ui.linksOpen
+    const active = this.app.workspace.getActiveViewOfType(LoreView)
+    const view = active ?? (await this.activateLoreView())?.view
+    const focused = view instanceof LoreView ? view.workbench?.focused : null
+    const next = focused?.value || !store.state.ui.linksOpen
+    if (focused) focused.value = false
     store.setLinksOpen(next)
     this.logDebug('链接与引用面板', { open: next })
   }
@@ -627,6 +727,9 @@ export default class ReverieLorePlugin extends Plugin {
 
   /** 当前可打开的设定笔记：优先活动 Markdown 编辑器文件；工作台处于活动状态时取 store 的 activeDocPath。 */
   private resolveActiveSettingNotePath(): string | null {
+    if (this.app.workspace.getActiveViewOfType(LoreView)) {
+      return this.store?.state.activeDocPath ?? null
+    }
     const activeFile = this.app.workspace.getActiveFile()
     if (
       activeFile instanceof TFile &&
@@ -634,10 +737,6 @@ export default class ReverieLorePlugin extends Plugin {
       this.isSettingNote(activeFile.path)
     ) {
       return activeFile.path
-    }
-    if (this.app.workspace.getActiveViewOfType(LoreView)) {
-      const activeDoc = this.store?.state.activeDocPath ?? null
-      if (activeDoc && this.store?.state.docsByPath[activeDoc]) return activeDoc
     }
     return null
   }

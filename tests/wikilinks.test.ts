@@ -38,7 +38,6 @@ function mkNode(patch: Partial<LoreNode> & { uid: string; docPath: string }): Lo
     rawLevel: null,
     images: [],
     tags: [],
-    weight: null,
     kind: null,
     source: { lineStart: 0, lineEnd: 1, rawLines: [], blankBefore: 0, dirty: false },
     ...patch,

@@ -34,7 +34,6 @@ import { createHash } from 'node:crypto'
 import {
   closeSync,
   copyFileSync,
-  cpSync,
   existsSync,
   fsyncSync,
   lstatSync,
@@ -42,9 +41,11 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -271,6 +272,29 @@ function atomicWriteFile(file, data) {
     // 回退：直接覆盖写入（仍会保持完整内容；调用方随后会重新校验）
     writeFileSync(file, data)
   }
+}
+
+/**
+ * 递归复制目录树（备份用）。
+ * 不用 `fs.cpSync`：Node 24 在 Windows 上从含中文/跨盘路径递归复制时可能静默退出（exit 127），
+ * 这里改用 readdir + copyFile 的显式递归，行为可控且便于报错。
+ */
+function copyTreeSync(src, dest) {
+  const st = lstatSync(src)
+  if (st.isSymbolicLink()) {
+    mkdirSync(dirname(dest), { recursive: true })
+    symlinkSync(readlinkSync(src), dest)
+    return
+  }
+  if (st.isDirectory()) {
+    mkdirSync(dest, { recursive: true })
+    for (const entry of readdirSync(src)) {
+      copyTreeSync(join(src, entry), join(dest, entry))
+    }
+    return
+  }
+  mkdirSync(dirname(dest), { recursive: true })
+  copyFileSync(src, dest)
 }
 
 /** 复制单个文件到目标（临时文件 + rename 原子替换，失败回退直接复制）。 */
@@ -689,7 +713,7 @@ function main() {
     const pluginBackupDest = join(backupRunDir, 'plugin', PLUGIN_ID)
     mkdirSync(dirname(pluginBackupDest), { recursive: true })
     try {
-      cpSync(vault.targetDir, pluginBackupDest, { recursive: true, errorOnExist: false, force: true })
+      copyTreeSync(vault.targetDir, pluginBackupDest)
     } catch (error) {
       throw new InstallError(
         `备份旧插件目录失败，已中止安装（未修改目标）：${error instanceof Error ? error.message : String(error)}`

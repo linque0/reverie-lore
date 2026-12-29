@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 节点大纲工具栏（WriteToolbar，零 props 容器）。
  *
@@ -11,14 +12,15 @@
  * - 新建同级 / 子级（`addSibling/addChild`，图片节点不可加子节点）；
  * - 全部折叠 / 全部展开 / 按层级折叠（`loreActiveFoldLevel` + `loreTreeMaxDepth`，`foldToLevel`）；
  * - 标题级别 0–3（`setHeading`）、插入链接（`openLinkPicker`）；
- * - 条目计数 / 搜索命中 N / 总数 + 清除筛选。
+ * - 紧凑布局通过 Aa 展开格式行。
  *
  * 工具栏根节点 `@mousedown.prevent` 以保持编辑器焦点与选区（点击按钮不丢选区）。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { WORKBENCH } from './workbench'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { LoreHeadingLevel, LoreNode } from '../core/types'
 import { EDITOR_HIGHLIGHT_COLORS, EDITOR_TEXT_COLORS } from '../core/constants'
-import { loreActiveFoldLevel, loreTreeMaxDepth } from '../core/layout'
+import { loreActiveFoldLevel, loreTreeMaxDepth, loreFoldedIdsForLevel } from '../core/layout'
 import { subtreeNodes } from '../core/tree'
 import { useLoreStore } from './lore-context'
 import OIcon from './components/OIcon.vue'
@@ -34,7 +36,54 @@ import {
   type InlineOp,
 } from './InlineRichText.vue'
 
+const props = defineProps<{ editingNote: boolean; crossSelection: boolean }>()
 const store = useLoreStore()
+const host = inject(WORKBENCH)!
+const layouts = [
+  { id: 'center', label: '居中', hint: '大纲居中，使用阅读宽度' },
+  { id: 'left', label: '靠左', hint: '大纲靠左，使用可用宽度' },
+] as const
+const bar = ref<HTMLElement | null>(null)
+const selectionPosition = ref<{left: string; top: string} | null>(null)
+function positionFormats() {
+  const toolbar = bar.value
+  const selection = document.getSelection()
+  if (!toolbar || !selection?.rangeCount || selection.isCollapsed || loreEditorState.composing ||
+      !host.compact.value || formatOpen.value || !selection.toString().trim()) {
+    selectionPosition.value = null
+    return
+  }
+  const range = selection.getRangeAt(0)
+  const start = range.startContainer
+  const field = (start instanceof Element ? start : start.parentElement)?.closest('.rl-row__text')
+  if (!field || !field.contains(range.endContainer) || !toolbar.parentElement?.contains(field)) {
+    selectionPosition.value = null
+    return
+  }
+  const r = range.getBoundingClientRect()
+  const bounds = toolbar.getBoundingClientRect()
+  const bottom = toolbar.parentElement.getBoundingClientRect().bottom
+  if (r.bottom < bounds.bottom || r.top > bottom || bounds.width < 265) {
+    selectionPosition.value = null
+    return
+  }
+  const y = r.top - 46 > bounds.bottom ? r.top - 46 : r.bottom + 5
+  selectionPosition.value = {
+    left: Math.max(4, Math.min(bounds.width - 258, (r.left + r.right) / 2 - bounds.left - 122)) + 'px',
+    top: Math.max(bounds.height, Math.min(y, bottom - 44) - bounds.top) + 'px',
+  }
+}
+function dismissFormats() { selectionPosition.value = null }
+
+// 布局切换保留选区，但旧的浮动工具条坐标已经失效。
+watch(host.outlineLayout, (_, __, onCleanup) => {
+  closeMenus()
+  if (!selectionPosition.value) return
+  dismissFormats()
+  // 等虚拟列表完成滚动补偿，再定位浮条，避免被同一帧的 scroll 事件关闭。
+  const frame = requestAnimationFrame(positionFormats)
+  onCleanup(() => cancelAnimationFrame(frame))
+}, { flush: 'post' })
 
 const TEXT_COLORS = EDITOR_TEXT_COLORS
 const HIGHLIGHT_COLORS = EDITOR_HIGHLIGHT_COLORS
@@ -45,6 +94,7 @@ const index = computed(() => store.state.activeIndex)
 
 /** 工具栏目标节点：优先当前焦点编辑器所在行，其次 active 节点。 */
 const editorUid = computed<string | null>(() => {
+  if (props.crossSelection) return null
   const dp = docPath.value
   if (!dp) return null
   const st = loreEditorState
@@ -59,10 +109,10 @@ const targetNode = computed<LoreNode | null>(() => {
   return dp && uid ? store.getNode(dp, uid) : null
 })
 
-const canEditTarget = computed<boolean>(() => Boolean(targetNode.value) && targetNode.value!.blockType !== 'image')
+const canEditTarget = computed<boolean>(() => !props.editingNote && !!targetNode.value && targetNode.value.blockType !== 'image')
 const canHeading = computed<boolean>(() => {
   const node = targetNode.value
-  return Boolean(node) && (node!.blockType === 'bullet' || node!.blockType === 'heading')
+  return !props.editingNote && !!node && (node.blockType === 'bullet' || node.blockType === 'heading')
 })
 const targetHeading = computed<number>(() => targetNode.value?.heading ?? 0)
 
@@ -84,7 +134,7 @@ const treeGraph = computed(() => {
   const idx = index.value
   if (!idx) return null
   return {
-    rootIds: idx.roots.map((root) => root.uid),
+    rootIds: host.branch.value ? [host.branch.value.uid] : idx.roots.map((root) => root.uid),
     childrenOf: (uid: string) => (idx.children.get(uid) ?? []).map((child) => child.uid),
   }
 })
@@ -97,7 +147,7 @@ const maxDepth = computed<number>(() => {
 const foldedSet = computed<ReadonlySet<string>>(() => {
   const dp = docPath.value
   if (!dp) return new Set<string>()
-  return store.state.foldedByDoc[dp] ?? new Set<string>()
+  return host.outlineFolds(dp)
 })
 
 const activeFoldLevel = computed<number | null>(() => {
@@ -109,24 +159,12 @@ const activeFoldLevel = computed<number | null>(() => {
 const foldLabel = computed<string>(() => {
   const level = activeFoldLevel.value
   if (level === Infinity) return '全部'
-  if (level === null || !Number.isFinite(level)) return '级别'
+  if (level === 0) return '收起'
+  if (level === null || !Number.isFinite(level)) return '自定义'
   return `${level}级`
 })
 
-/* ------------------------------ 计数 / 搜索 ------------------------------ */
-
-const searchTokens = computed<string[]>(() => (store.state.searchResult?.tokens ?? []).filter(Boolean))
-const isSearching = computed<boolean>(() => searchTokens.value.length > 0)
-const totalCount = computed<number>(() => index.value?.live.length ?? 0)
-const hitCount = computed<number>(() => {
-  const dp = docPath.value
-  if (!dp) return 0
-  return store.state.searchResult.hitIds[dp]?.size ?? 0
-})
-
-function clearSearch(): void {
-  store.clearSearch()
-}
+const formatOpen = ref(false)
 
 /* ------------------------------ 菜单开合 ------------------------------ */
 
@@ -216,32 +254,28 @@ function addChild(): void {
     showLoreHint('无法新建子节点（图片节点为叶子）')
     return
   }
-  unfoldLoreAncestors(store, dp, created)
+  unfoldLoreAncestors(store, dp, created, false, host.branch.value?.uid)
   void revealAndFocusLoreRow(created, 'start')
 }
 
 /* ------------------------------ 折叠 ------------------------------ */
 
-function foldAllNow(): void {
-  const dp = docPath.value
-  if (!dp) return
-  flushAllLoreEditors()
-  store.foldAll(dp)
-}
-
-function unfoldAllNow(): void {
-  const dp = docPath.value
-  if (!dp) return
-  flushAllLoreEditors()
-  store.unfoldAll(dp)
-}
-
 function foldToLevelNow(level: number): void {
   closeMenus()
   const dp = docPath.value
   if (!dp) return
-  flushAllLoreEditors()
-  if (level === Infinity) store.unfoldAll(dp)
+  const branch = host.branch.value
+  const graph = treeGraph.value
+  if (branch && graph && index.value) {
+    const target = loreFoldedIdsForLevel(graph.rootIds, graph.childrenOf, level)
+    for (const n of subtreeNodes(index.value, branch.uid)) {
+      if (graph.childrenOf(n.uid).length && target.has(n.uid) !== foldedSet.value.has(n.uid)) {
+        if (n.uid === branch.uid) host.branchCollapsed.value = target.has(n.uid)
+        else store.setFold(dp, n.uid, target.has(n.uid))
+      }
+    }
+  } else if (level === 0) store.foldAll(dp)
+  else if (level === Infinity) store.unfoldAll(dp)
   else store.foldToLevel(dp, level)
 }
 
@@ -347,7 +381,7 @@ async function onImportFiles(event: Event): Promise<void> {
     }
   }
   if (!roots.length) return
-  for (const root of roots) unfoldLoreAncestors(store, dp, root)
+  for (const root of roots) unfoldLoreAncestors(store, dp, root, false, host.branch.value?.uid)
   const first = roots[0]
   if (first) void revealAndFocusLoreRow(first, 'end')
   showLoreHint(`导入完成：新增 ${added} 个节点`)
@@ -356,26 +390,31 @@ async function onImportFiles(event: Event): Promise<void> {
 /* ------------------------------ 生命周期 ------------------------------ */
 
 onMounted(() => {
+  document.addEventListener('selectionchange', positionFormats)
+  document.addEventListener('scroll', dismissFormats, true)
+  window.addEventListener('resize', dismissFormats)
   document.addEventListener('pointerdown', onDocPointerDown, true)
   window.addEventListener('keydown', onWinKeyDown, true)
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('selectionchange', positionFormats)
+  document.removeEventListener('scroll', dismissFormats, true)
+  window.removeEventListener('resize', dismissFormats)
   document.removeEventListener('pointerdown', onDocPointerDown, true)
   window.removeEventListener('keydown', onWinKeyDown, true)
 })
 </script>
 
 <template>
-  <div class="rl-write-toolbar" role="toolbar" aria-label="节点大纲工具栏" @mousedown.prevent>
+  <div ref="bar" class="rl-write-toolbar" :class="{ 'is-compact': host.compact.value }" role="toolbar" v-label="'节点大纲工具栏'" @mousedown.prevent>
     <!-- 撤销 / 重做 -->
     <div class="rl-tb-group">
       <button
         type="button"
         class="rl-btn rl-tb-btn rl-tb-glyph"
         :disabled="!canUndo"
-        title="撤销 (Ctrl+Z)"
-        aria-label="撤销"
+        v-label="'撤销 (Ctrl+Z)'"
         @click="doUndo"
       >
         ↶
@@ -384,8 +423,7 @@ onBeforeUnmount(() => {
         type="button"
         class="rl-btn rl-tb-btn rl-tb-glyph"
         :disabled="!canRedo"
-        title="重做 (Ctrl+Y)"
-        aria-label="重做"
+        v-label="'重做 (Ctrl+Y)'"
         @click="doRedo"
       >
         ↷
@@ -394,16 +432,16 @@ onBeforeUnmount(() => {
 
     <span class="rl-tb-sep" role="separator" aria-hidden="true" />
 
-    <!-- 行内格式 -->
-    <div class="rl-tb-group">
+    <button type="button" class="rl-btn rl-tb-btn rl-tb-format-toggle" :class="{ 'is-active': formatOpen }"
+      :aria-expanded="formatOpen" v-label="'文字格式'" @click="formatOpen = !formatOpen; dismissFormats(); closeMenus()">Aa</button>
+    <div class="rl-tb-group rl-tb-formats" :class="{ 'is-open': formatOpen, 'is-floating': !!selectionPosition }" :style="selectionPosition || undefined">
       <button
         type="button"
         class="rl-btn rl-tb-btn rl-tb-fmt"
         :class="{ 'is-active': fmt.bold }"
         :disabled="!canEditTarget"
         :aria-pressed="fmt.bold"
-        title="加粗 (Ctrl+B)"
-        aria-label="加粗"
+        v-label="'加粗 (Ctrl+B)'"
         @click="runOp({ kind: 'format', command: 'bold' })"
       >
         <b>B</b>
@@ -414,8 +452,7 @@ onBeforeUnmount(() => {
         :class="{ 'is-active': fmt.italic }"
         :disabled="!canEditTarget"
         :aria-pressed="fmt.italic"
-        title="斜体 (Ctrl+I)"
-        aria-label="斜体"
+        v-label="'斜体 (Ctrl+I)'"
         @click="runOp({ kind: 'format', command: 'italic' })"
       >
         <i>I</i>
@@ -426,8 +463,7 @@ onBeforeUnmount(() => {
         :class="{ 'is-active': fmt.underline }"
         :disabled="!canEditTarget"
         :aria-pressed="fmt.underline"
-        title="下划线 (Ctrl+U)"
-        aria-label="下划线"
+        v-label="'下划线 (Ctrl+U)'"
         @click="runOp({ kind: 'format', command: 'underline' })"
       >
         <u>U</u>
@@ -438,8 +474,7 @@ onBeforeUnmount(() => {
         :class="{ 'is-active': fmt.strike }"
         :disabled="!canEditTarget"
         :aria-pressed="fmt.strike"
-        title="删除线"
-        aria-label="删除线"
+        v-label="'删除线'"
         @click="runOp({ kind: 'format', command: 'strike' })"
       >
         <s>S</s>
@@ -453,14 +488,13 @@ onBeforeUnmount(() => {
           :class="{ 'is-active': Boolean(fmt.color) || openMenu === 'color' }"
           :disabled="!canEditTarget"
           :aria-expanded="openMenu === 'color'"
-          title="字体颜色"
-          aria-label="字体颜色"
+          v-label="'字体颜色'"
           @click="toggleMenu('color')"
         >
           <span class="rl-tb-color__glyph">A</span>
           <span class="rl-tb-color__bar" :style="{ background: fmt.color || 'var(--rl-accent)' }"></span>
         </button>
-        <div v-if="openMenu === 'color'" class="rl-tb-pop" role="menu" aria-label="字体颜色">
+        <div v-if="openMenu === 'color'" class="rl-tb-pop" role="menu" v-label="'字体颜色'">
           <div class="rl-tb-swatches">
             <button
               v-for="color in TEXT_COLORS"
@@ -469,8 +503,7 @@ onBeforeUnmount(() => {
               class="rl-tb-swatch"
               :class="{ 'is-on': fmt.color === color.toLowerCase() }"
               :style="{ background: color }"
-              :title="color"
-              :aria-label="`字体颜色 ${color}`"
+              v-label="`字体颜色 ${color}`"
               @click="pickColor('color', color)"
             ></button>
           </div>
@@ -488,8 +521,7 @@ onBeforeUnmount(() => {
           :class="{ 'is-active': Boolean(fmt.background) || openMenu === 'background' }"
           :disabled="!canEditTarget"
           :aria-expanded="openMenu === 'background'"
-          title="底色"
-          aria-label="底色"
+          v-label="'底色'"
           @click="toggleMenu('background')"
         >
           <span class="rl-tb-color__glyph">底</span>
@@ -498,7 +530,7 @@ onBeforeUnmount(() => {
             :style="{ background: fmt.background || 'transparent', borderTop: fmt.background ? 'none' : '1px dashed var(--rl-border-strong)' }"
           ></span>
         </button>
-        <div v-if="openMenu === 'background'" class="rl-tb-pop" role="menu" aria-label="底色">
+        <div v-if="openMenu === 'background'" class="rl-tb-pop" role="menu" v-label="'底色'">
           <div class="rl-tb-swatches">
             <button
               v-for="color in HIGHLIGHT_COLORS"
@@ -507,8 +539,7 @@ onBeforeUnmount(() => {
               class="rl-tb-swatch"
               :class="{ 'is-on': fmt.background === color.toLowerCase() }"
               :style="{ background: color }"
-              :title="color"
-              :aria-label="`底色 ${color}`"
+              v-label="`底色 ${color}`"
               @click="pickColor('background', color)"
             ></button>
           </div>
@@ -522,7 +553,7 @@ onBeforeUnmount(() => {
         type="button"
         class="rl-btn rl-tb-btn"
         :disabled="!canEditTarget"
-        title="清除格式（保留双链与图片）"
+        v-label="'清除格式（保留双链与图片）'"
         @click="runOp({ kind: 'clear-format' })"
       >
         清除
@@ -532,13 +563,12 @@ onBeforeUnmount(() => {
     <span class="rl-tb-sep" role="separator" aria-hidden="true" />
 
     <!-- 导入 / 图片 -->
-    <div class="rl-tb-group">
+    <div class="rl-tb-group rl-tb-media">
       <button
         type="button"
         class="rl-btn rl-tb-btn"
         :disabled="!docPath"
-        title="导入 MD / TXT（标题层级自动转为节点层级）"
-        @click="chooseImport"
+        v-label="'导入 MD 或 TXT'" @click="chooseImport"
       >
         <OIcon name="upload" :size="12" />
         <span>导入</span>
@@ -547,8 +577,7 @@ onBeforeUnmount(() => {
         type="button"
         class="rl-btn rl-tb-btn"
         :disabled="!docPath"
-        title="插入图片（写入附件目录并插入 ![[...]]）"
-        @click="chooseImages"
+        v-label="'插入图片'" @click="chooseImages"
       >
         <OIcon name="image" :size="12" />
         <span>图片</span>
@@ -583,7 +612,7 @@ onBeforeUnmount(() => {
         type="button"
         class="rl-btn rl-tb-btn"
         :disabled="!docPath || !editorUid"
-        title="新建同级节点"
+        v-label="'新建同级节点'"
         @click="addSibling"
       >
         <OIcon name="plus" :size="11" />
@@ -593,7 +622,7 @@ onBeforeUnmount(() => {
         type="button"
         class="rl-btn rl-tb-btn"
         :disabled="!docPath || !editorUid || !canEditTarget"
-        title="新建子节点（先选中一个节点；图片节点不可加子节点）"
+        v-label="'新建子节点（先选中一个节点；图片节点不可加子节点）'"
         @click="addChild"
       >
         <OIcon name="plus" :size="11" />
@@ -605,25 +634,19 @@ onBeforeUnmount(() => {
 
     <!-- 折叠 / 展开 / 按层级折叠 -->
     <div class="rl-tb-group">
-      <button type="button" class="rl-btn rl-tb-btn" :disabled="!docPath" title="全部折叠" @click="foldAllNow">
-        折叠
-      </button>
-      <button type="button" class="rl-btn rl-tb-btn" :disabled="!docPath" title="全部展开" @click="unfoldAllNow">
-        展开
-      </button>
       <div class="rl-tb-menu">
         <button
           type="button"
           class="rl-btn rl-tb-btn"
           :disabled="!docPath"
           :aria-expanded="openMenu === 'fold'"
-          title="按层级折叠 / 展开"
+          v-label="'按层级折叠 / 展开'"
           @click="toggleMenu('fold')"
         >
-          <span>{{ foldLabel }}</span>
+          <span>层级 · {{ foldLabel }}</span>
           <span class="rl-tb-caret" aria-hidden="true">▾</span>
         </button>
-        <div v-if="openMenu === 'fold'" class="rl-tb-pop rl-tb-pop--list rl-tb-pop--end" role="menu" aria-label="按层级折叠展开">
+        <div v-if="openMenu === 'fold'" class="rl-tb-pop rl-tb-pop--list rl-tb-pop--end" role="menu" v-label="'按层级折叠展开'">
           <button
             type="button"
             class="rl-tb-item"
@@ -665,14 +688,14 @@ onBeforeUnmount(() => {
           :class="{ 'is-active': openMenu === 'heading' || targetHeading > 0 }"
           :disabled="!canHeading"
           :aria-expanded="openMenu === 'heading'"
-          title="节点标题级别"
+          v-label="'节点标题级别'"
           @click="toggleMenu('heading')"
         >
           <span>H</span>
           <span v-if="targetHeading > 0" class="rl-tb-hbadge">{{ targetHeading }}</span>
           <span class="rl-tb-caret" aria-hidden="true">▾</span>
         </button>
-        <div v-if="openMenu === 'heading'" class="rl-tb-pop rl-tb-pop--list rl-tb-pop--end" role="menu" aria-label="节点标题级别">
+        <div v-if="openMenu === 'heading'" class="rl-tb-pop rl-tb-pop--list rl-tb-pop--end" role="menu" v-label="'节点标题级别'">
           <button
             v-for="level in HEADING_LEVELS"
             :key="level"
@@ -689,7 +712,7 @@ onBeforeUnmount(() => {
         type="button"
         class="rl-btn rl-tb-btn"
         :disabled="!docPath || !editorUid || !canEditTarget"
-        title="插入双链（正文输入 [[ 也可触发）"
+        v-label="'插入双链（正文输入 [[ 也可触发）'"
         @click="openLinkPickerFromToolbar"
       >
         <OIcon name="link" :size="12" />
@@ -697,17 +720,14 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <span class="rl-tb-spacer" />
-
-    <!-- 条目计数 / 搜索命中 -->
-    <div class="rl-tb-count" :class="{ 'is-search': isSearching }">
-      <template v-if="isSearching">
-        <span class="rl-tb-count__text">命中 {{ hitCount }} / {{ totalCount }} 条目</span>
-        <button type="button" class="rl-tb-clear" title="清除搜索筛选" @click="clearSearch">清除</button>
-      </template>
-      <template v-else>
-        <span class="rl-tb-count__text">{{ totalCount }} 条目</span>
-      </template>
+    <div class="rl-layout-switch" role="group" v-label="'大纲布局'">
+      <button v-for="layout in layouts" :key="layout.id" type="button"
+        :data-layout="layout.id" v-label="layout.hint"
+        :aria-pressed="host.outlineLayout.value === layout.id"
+        @click="host.setOutlineLayout(layout.id)">
+        <OIcon :name="'align-' + layout.id" :size="15" />
+        <span>{{ layout.label }}</span>
+      </button>
     </div>
   </div>
 </template>
@@ -719,14 +739,55 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   padding: 5px 10px;
-  border-bottom: 1px solid var(--rl-border);
-  background: var(--rl-bg-secondary);
+  border-bottom: 1px solid var(--rl-hairline);
+  background: var(--rl-paper);
   color: var(--rl-text);
-  font-family: var(--rl-font);
+  font-family: var(--rl-font-ui);
   font-size: 0.8rem;
   user-select: none;
+}
+
+.rl-layout-switch {
+  display: inline-flex;
+  flex: none;
+  margin-inline-start: auto;
+  padding: 2px;
+  gap: 2px;
+  background: var(--background-secondary);
+  border-radius: var(--rl-radius-m);
+  box-shadow: inset 0 0 0 1px var(--rl-hairline);
+}
+
+.rl-layout-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--rl-radius-s);
+  box-shadow: none;
+  background: transparent;
+  font: var(--rl-fs-xs)/1 var(--rl-font-ui);
+  color: var(--rl-ink-muted);
+  cursor: pointer;
+}
+
+.rl-layout-switch button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px }
+.rl-layout-switch button:hover { color: var(--text-normal); background: var(--background-modifier-hover) }
+.rl-layout-switch button[aria-pressed="true"] {
+  color: var(--text-accent);
+  background: var(--background-primary);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%), 0 0 0 1px var(--rl-hairline);
+}
+:where(.rl-write-compact) .rl-layout-switch button { padding-inline: 4px }
+:where(.rl-write-compact) .rl-layout-switch button span { display: none }
+@media (pointer: coarse) {
+  .rl-layout-switch button { min-width: 34px; height: 30px }
 }
 
 .rl-tb-group {
@@ -743,10 +804,6 @@ onBeforeUnmount(() => {
   background: var(--rl-border);
 }
 
-.rl-tb-spacer {
-  flex: 1 1 auto;
-}
-
 .rl-tb-btn {
   display: inline-flex;
   align-items: center;
@@ -758,8 +815,8 @@ onBeforeUnmount(() => {
   border: 1px solid transparent;
   border-radius: var(--rl-radius-s);
   background: transparent;
-  color: var(--rl-text);
-  font-size: 0.78rem;
+  color: var(--rl-ink-muted);
+  font-size: var(--rl-fs-xs);
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -935,32 +992,37 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.rl-tb-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: 4px;
-  color: var(--rl-text-muted);
-  font-size: 0.76rem;
-  white-space: nowrap;
+
+.rl-write-toolbar .rl-tb-btn:not(.is-on) { box-shadow: none }
+.rl-tb-btn:not(:disabled):hover { color: var(--rl-ink) }
+.rl-tb-btn.rl-tb-format-toggle { display: none }
+.rl-tb-pop { max-height: min(320px, 48vh); overflow-y: auto }
+:where(.rl-write-compact) .rl-tb-btn.rl-tb-format-toggle { display: inline-flex }
+:where(.rl-write-compact) .rl-tb-formats { display: none }
+:where(.rl-write-compact) .rl-tb-formats.is-open { display: flex; flex-wrap: wrap; order: 1; width: 100%; padding-top: 4px; border-top: 1px solid var(--rl-hairline) }
+:where(.rl-write-slim) .rl-write-toolbar { padding: 5px; gap: 2px }
+:where(.rl-write-slim) .rl-tb-sep { display: none }
+:where(.rl-write-slim) .rl-tb-btn { padding-inline: 4px }
+:where(.rl-write-slim) .rl-tb-group { gap: 0 }
+:where(.rl-write-slim) .rl-tb-menu { position: static }
+:where(.rl-write-slim) .rl-tb-pop { left: auto; right: 6px; max-width: calc(100% - 12px) }
+:where(.rl-write-slim) .rl-tb-formats .rl-tb-pop { right: auto; left: 6px }
+:where(.rl-write-slim) .rl-tb-media .rl-tb-btn span { display: none }
+@media (pointer: coarse) {
+  .rl-tb-btn { min-height: 34px; min-width: 32px }
 }
 
-.rl-tb-count.is-search {
-  color: var(--rl-text);
+.rl-write-toolbar.is-compact .rl-tb-format-toggle { display: inline-flex; font-weight: 600 }
+.rl-write-toolbar.is-compact .rl-tb-formats:not(.is-open, .is-floating) { display: none }
+.rl-write-toolbar.is-compact .rl-tb-formats.is-open {
+  display: flex; flex-wrap: wrap; order: 1; width: 100%; padding-top: 5px; border-top: 1px solid var(--rl-hairline);
 }
-
-.rl-tb-clear {
-  padding: 1px 6px;
-  border: 1px solid var(--rl-border-strong);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--rl-text-muted);
-  font-size: 0.7rem;
-  cursor: pointer;
+.rl-write-toolbar .rl-tb-formats.is-floating {
+  position: absolute; display: flex; flex-wrap: wrap; width: max-content; max-width: calc(100% - 8px); z-index: 30;
+  padding: 5px; gap: 2px; box-shadow: var(--rl-shadow-l); background: var(--rl-paper);
+  border: 1px solid var(--rl-border); border-radius: var(--rl-radius-m);
 }
-
-.rl-tb-clear:hover {
-  color: var(--rl-text);
-  background: var(--rl-bg-hover);
-}
+.rl-tb-formats.is-floating .rl-tb-menu { position: static }
+.rl-tb-formats.is-floating .rl-tb-pop { left: 0; right: auto }
+.rl-tb-group .rl-tb-btn { font-family: var(--rl-font-ui) }
 </style>

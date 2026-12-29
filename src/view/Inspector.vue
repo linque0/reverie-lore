@@ -1,14 +1,13 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 条目摘要列（Inspector）—— 视觉导图右侧的检查器面板。
  *
- * 数据全部来自 store（与导图 / 大纲 / 阅读视图同源，不维护本地副本）：
- * - `state.activeNode / activePath / activeIndex / activeDocPath`：面包屑、权重与标题、标签、直属叶子前 3 段、子条目；
+ * 数据全部来自 store（与导图 / 大纲同源，不维护本地副本）：
+ * - `state.activeNode / activePath / activeIndex / activeDocPath`：面包屑、标题、标签、直属叶子前 3 段、子条目；
  * - `state.activeRelations`：当前节点的关联关系（出向在前、入向在后；含失效目标标记）；
- * - `meta.tagMeta` + `effectiveWeightOf`：标签权重与条目最终权重（显式优先，否则标签推导）。
  *
- * 底部三个操作（按契约 5.1）：
- * - 「查看完整详情」→ 切到阅读视图（`setView('detail')`）；
+ * 底部两个操作（按契约 5.1）：
  * - 「在条目中定位」→ 切到节点大纲并展开 / 滚动到当前条目（`selectNode(..., { reveal: true })` + `setView('write')`）；
  * - 「添加关联」→ 打开关系面板 `openRelationPanel({ docPath, uid }, x, y)`（全局单例浮层）。
  *
@@ -17,10 +16,10 @@
 
 import { computed } from 'vue'
 import { Notice } from 'obsidian'
+import { lorePath } from '../core/tree'
 import { useLoreStore } from './lore-context'
 import { tagColor } from '../core/tags'
-import { entryWeightMeta, tagWeightOf } from '../core/weights'
-import type { EntryWeight, LoreNode, LoreRelationView } from '../core/types'
+import type { LoreNode, LoreRelationView } from '../core/types'
 
 const emit = defineEmits<{
   (e: 'collapse'): void
@@ -30,11 +29,12 @@ const store = useLoreStore()
 
 /* ------------------------------ 基础派生 ------------------------------ */
 
-const docPath = computed(() => store.state.activeDocPath)
-const node = computed(() => store.state.activeNode)
-const index = computed(() => store.state.activeIndex)
-const pathNodes = computed(() => store.state.activePath)
-const relations = computed(() => store.state.activeRelations)
+const props = defineProps<{ target?: LoreNode; targetRelations?: LoreRelationView[]; embedded?: boolean }>()
+const node = computed(() => props.target ?? store.state.activeNode)
+const docPath = computed(() => node.value?.docPath ?? store.state.activeDocPath)
+const index = computed(() => docPath.value ? store.state.indexes[docPath.value] : null)
+const pathNodes = computed(() => node.value && index.value ? lorePath(index.value, node.value.uid) : [])
+const relations = computed(() => props.targetRelations ?? store.state.activeRelations)
 
 const hasNode = computed(() => !!node.value && !!docPath.value)
 
@@ -47,35 +47,6 @@ function truncate(text: string, max: number): string {
   const chars = Array.from(text)
   if (chars.length <= max) return text
   return `${chars.slice(0, max).join('')}…`
-}
-
-/**
- * 权重 → 主题自适应 CSS 颜色：优先 main.css 的 `--lw-*`（带亮/暗主题覆盖），
- * 避免标准档 `#EAF3FF` 在亮色主题下与白底融在一起。
- */
-const WEIGHT_CSS_COLOR: Record<EntryWeight, string> = {
-  core: 'var(--lw-cyan, #47d7e8)',
-  key: 'var(--lw-cyan-soft, #5ce1f2)',
-  standard: 'var(--lw-white, #eaf3ff)',
-  accent: 'var(--lw-moon, #96b6ff)',
-  trivial: 'var(--lw-violet, #8c7bff)'
-}
-
-function weightColorOf(value: EntryWeight): string {
-  return WEIGHT_CSS_COLOR[value] ?? 'var(--rl-accent, var(--interactive-accent, #4c6ef5))'
-}
-
-/** 十六进制色 → rgba（用于标签 / 权重 pill 的浅底色与描边；非 hex 退回 color-mix）。 */
-function hexToRgba(color: string, alpha: number): string {
-  const raw = String(color ?? '').trim()
-  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(raw)
-  if (!match) return `color-mix(in srgb, ${raw || 'currentColor'} ${Math.round(alpha * 100)}%, transparent)`
-  let hex = match[1]
-  if (hex.length === 3) hex = hex.split('').map((ch) => ch + ch).join('')
-  const r = parseInt(hex.slice(0, 2), 16)
-  const g = parseInt(hex.slice(2, 4), 16)
-  const b = parseInt(hex.slice(4, 6), 16)
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
 /* ------------------------------ 面包屑 ------------------------------ */
@@ -95,44 +66,6 @@ const crumbs = computed<CrumbRow[]>(() => {
   }))
   if (all.length <= 5) return all
   return [all[0], { uid: '', text: '…', ellipsis: true }, ...all.slice(-3)]
-})
-
-/* ------------------------------ 权重 / 标签 ------------------------------ */
-
-const weight = computed<EntryWeight>(() => {
-  const path = docPath.value
-  const current = node.value
-  if (!path || !current) return 'standard'
-  return store.effectiveWeightOf(path, current.uid)
-})
-const weightMeta = computed(() => entryWeightMeta(weight.value))
-const weightLabel = computed(() => weightMeta.value.label)
-const weightColor = computed(() => weightColorOf(weight.value))
-
-interface TagRow {
-  tag: string
-  color: string
-  background: string
-  border: string
-  weightLabel: string
-  weightColor: string
-}
-
-const tagRows = computed<TagRow[]>(() => {
-  const tags = node.value?.tags ?? []
-  return tags.map((tag) => {
-    const color = tagColor(tag)
-    const tagWeight = tagWeightOf(store.state.meta.tagMeta, tag)
-    const meta = entryWeightMeta(tagWeight)
-    return {
-      tag,
-      color,
-      background: hexToRgba(color, 0.1),
-      border: hexToRgba(color, 0.42),
-      weightLabel: meta.label,
-      weightColor: weightColorOf(tagWeight)
-    }
-  })
 })
 
 /* ------------------------------ 直属叶子正文（前 3 段） ------------------------------ */
@@ -203,7 +136,6 @@ interface KidRow {
   uid: string
   text: string
   empty: boolean
-  weightColor: string
   hasChildren: boolean
 }
 
@@ -215,12 +147,10 @@ const kidRows = computed<KidRow[]>(() => {
   const children = idx.children.get(current.uid) ?? []
   return children.map((child: LoreNode) => {
     const text = (child.text || '').trim()
-    const childWeight = store.effectiveWeightOf(path, child.uid)
     return {
       uid: child.uid,
       text: text || '（空节点）',
       empty: !text,
-      weightColor: weightColorOf(childWeight),
       hasChildren: (idx.children.get(child.uid)?.length ?? 0) > 0
     }
   })
@@ -241,24 +171,20 @@ function pickKid(uid: string): void {
 }
 
 function pickTag(tag: string): void {
-  // 与桌面一致：点击标签按该标签筛选目录。
-  store.setSearchQuery(tag)
+  store.setSearchQuery(store.state.searchQuery === '#' + tag ? '' : '#' + tag)
 }
 
-function openDetail(): void {
-  const path = docPath.value
-  const current = node.value
-  if (!path || !current) return
-  store.selectNode(path, current.uid, { reveal: false })
-  store.setView('detail')
+function editTags(event: MouseEvent): void {
+  if (!docPath.value || !node.value) return
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  store.openTagPanel({ docPath: docPath.value, uid: node.value.uid }, rect.right - 360, rect.bottom + 6)
 }
 
 function locateInOutline(): void {
   const path = docPath.value
   const current = node.value
   if (!path || !current) return
-  store.selectNode(path, current.uid, { reveal: true })
-  store.setView('write')
+  store.selectNode(path, current.uid, { reveal: true, switchView: 'write' })
 }
 
 function openRelationPanel(event: MouseEvent): void {
@@ -278,8 +204,8 @@ function collapse(): void {
 </script>
 
 <template>
-  <div class="rl-inspector" aria-label="条目摘要">
-    <header class="rl-inspector__head">
+  <div class="rl-inspector" v-label="'条目摘要'">
+    <header v-if="!embedded" class="rl-inspector__head">
       <svg class="rl-inspector__head-icon" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
         <path
           d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"
@@ -294,15 +220,14 @@ function collapse(): void {
       <button
         class="rl-inspector__close"
         type="button"
-        title="收起摘要"
-        aria-label="收起摘要"
+        v-label="'收起摘要'"
         @click="collapse"
       >×</button>
     </header>
 
     <div v-if="hasNode && node" class="rl-inspector__scroll">
       <!-- 面包屑：根 → … → 当前条目（点击祖先可直接切换） -->
-      <nav class="rl-inspector__crumbs" aria-label="条目路径">
+      <nav class="rl-inspector__crumbs" v-label="'条目路径'">
         <template v-for="(crumb, i) in crumbs" :key="crumb.ellipsis ? 'ellipsis' : crumb.uid">
           <span v-if="i > 0" class="rl-inspector__crumb-sep" aria-hidden="true">/</span>
           <span v-if="crumb.ellipsis" class="rl-inspector__crumb-ellipsis" aria-hidden="true">{{ crumb.text }}</span>
@@ -311,43 +236,19 @@ function collapse(): void {
             class="rl-inspector__crumb"
             :class="{ 'is-current': crumb.uid === node.uid }"
             type="button"
-            :title="crumb.text"
+            :aria-description="crumb.text"
             @click="pickCrumb(crumb.uid)"
           >{{ crumb.text }}</button>
         </template>
       </nav>
 
-      <!-- 权重与标题 -->
-      <h2 class="rl-inspector__title">
-        <svg class="rl-inspector__wi" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 1.5 22.5 12 12 22.5 1.5 12Z" :style="{ fill: weightColor }" />
-        </svg>
-        <span>{{ titleText }}</span>
-      </h2>
-
-      <!-- 标签（含权重 chips；点击按标签筛选目录） -->
-      <div v-if="tagRows.length || weight !== 'standard'" class="rl-inspector__meta">
-        <span
-          class="rl-inspector__weight"
-          :style="{ color: weightColor, borderColor: hexToRgba(weightColor, 0.45), background: hexToRgba(weightColor, 0.1) }"
-          :title="`条目权重：${weightLabel}（显式权重优先，否则由标签推导）`"
-        >
-          <svg width="10" height="10" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 1.5 22.5 12 12 22.5 1.5 12Z" fill="currentColor" />
-          </svg>
-          {{ weightLabel }}
-        </span>
-        <button
-          v-for="row in tagRows"
-          :key="row.tag"
-          class="rl-inspector__tag"
-          type="button"
-          :style="{ color: row.color, borderColor: row.border, background: row.background }"
-          :title="`标签「${row.tag}」· 标签权重：${row.weightLabel} · 点击按标签筛选`"
-          @click="pickTag(row.tag)"
-        >
-          <i class="rl-inspector__tag-dot" :style="{ background: row.weightColor }" aria-hidden="true" />
-          {{ row.tag }}
+      <h2 class="rl-inspector__title">{{ titleText }}</h2>
+      <div class="rl-inspector__meta">
+        <button v-for="tag in node?.tags" :key="tag" class="rl-inspector__tag" type="button"
+          :style="{ '--tag-color': tagColor(tag) }" :aria-description="'按标签筛选 ' + tag"
+          @click="pickTag(tag)">#{{ tag }}</button>
+        <button type="button" class="rl-inspector__tag-edit" @click="editTags">
+          {{ node?.tags.length ? '编辑标签' : '+ 添加标签' }}
         </button>
       </div>
 
@@ -363,7 +264,7 @@ function collapse(): void {
               class="rl-inspector__rel"
               :class="{ 'is-unresolved': !row.view.resolved }"
               type="button"
-              :title="row.title"
+              :aria-description="row.title"
               @click="pickRelation(row)"
             >
               <i class="rl-inspector__rel-dot" :style="{ background: row.view.color }" aria-hidden="true" />
@@ -387,10 +288,9 @@ function collapse(): void {
               class="rl-inspector__child"
               :class="{ 'is-empty': kid.empty }"
               type="button"
-              :title="kid.text"
+              :aria-description="kid.text"
               @click="pickKid(kid.uid)"
             >
-              <i class="rl-inspector__child-wi" :style="{ background: kid.weightColor }" aria-hidden="true" />
               <span class="rl-inspector__child-text">{{ kid.text }}</span>
               <svg class="rl-inspector__chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
                 <path
@@ -413,17 +313,9 @@ function collapse(): void {
 
     <footer class="rl-inspector__foot">
       <button
-        class="rl-inspector__btn is-primary"
-        type="button"
-        title="查看完整详情"
-        :disabled="!hasNode"
-        @click="openDetail"
-      >查看完整详情</button>
-      <button
         class="rl-inspector__btn is-icon"
         type="button"
-        title="在条目中定位"
-        aria-label="在条目中定位"
+        v-label="'在条目中定位'"
         :disabled="!hasNode"
         @click="locateInOutline"
       >
@@ -441,8 +333,7 @@ function collapse(): void {
       <button
         class="rl-inspector__btn is-icon"
         type="button"
-        title="添加关联"
-        aria-label="添加关联"
+        v-label="'添加关联'"
         :disabled="!hasNode"
         @click="openRelationPanel"
       >
@@ -581,11 +472,6 @@ function collapse(): void {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.rl-inspector__wi {
-  flex: none;
-  margin-top: 6px;
-}
-
 .rl-inspector__meta {
   display: flex;
   flex-wrap: wrap;
@@ -593,44 +479,28 @@ function collapse(): void {
   gap: 6px;
   margin-bottom: 16px;
 }
-.rl-inspector__weight {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  border: 1px solid;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.6;
-  white-space: nowrap;
-}
-.rl-inspector__tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 8px;
-  border: 1px solid;
-  border-radius: 999px;
-  font-family: inherit;
-  font-size: 11px;
-  line-height: 1.6;
-  cursor: pointer;
+.rl-inspector__meta button {
+  min-width: 0;
   max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  padding: 2px 8px;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  text-overflow: ellipsis;
+  border: none;
+  border-radius: var(--rl-radius-s);
+  font: var(--rl-fs-xs)/1.5 var(--rl-font-ui);
+  color: var(--rl-text-muted);
+  background: transparent;
+  cursor: pointer;
+  box-shadow: none;
 }
-.rl-inspector__tag:hover {
-  filter: brightness(1.08);
+.rl-inspector__meta .rl-inspector__tag {
+  color: color-mix(in srgb, var(--tag-color) 40%, var(--rl-ink));
+  background: color-mix(in srgb, var(--tag-color) 9%, var(--rl-paper));
 }
-.rl-inspector__tag-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  opacity: 0.9;
-}
+.rl-inspector__meta button:hover { background: var(--rl-bg-hover); color: var(--rl-text) }
 
 .rl-inspector__p {
   margin: 0 0 10px;
@@ -769,14 +639,6 @@ function collapse(): void {
 .rl-inspector__child.is-empty .rl-inspector__child-text {
   color: var(--rl-text-faint, #999999);
   font-style: italic;
-}
-.rl-inspector__child-wi {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 2px;
-  transform: rotate(45deg);
-  opacity: 0.85;
 }
 .rl-inspector__child-text {
   flex: 1;

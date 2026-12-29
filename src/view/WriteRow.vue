@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 节点大纲行（WriteRow）：折叠箭头 / 圆点（单击聚焦分支、按住拖动排序或重挂）/ 缩进引导线 /
- * 行内富文本（InlineRichText，contenteditable）/ 内嵌图片 / 权重 chip / 标签 chips /
- * 关系摘要 chip（悬停浮层 + 点击打开关系面板）/ 行尾操作（加子节点 / 节点菜单 / 删除）/ 折叠摘要。
+ * 行内富文本（InlineRichText，contenteditable）/ 内嵌图片 / 标签 chips /
+ * 关系摘要 chip（点击打开关系面板）/ 行尾操作（加子节点 / 节点菜单 / 删除）/ 折叠摘要。
  *
  * 契约（docs/CONTRACTS.md 5.1 / 5.3 / 6.3）：
  * - props `{ docPath, node, depth, hasChildren, rowIndex }`，直接调用 `useLoreStore()` 的动作（全部显式带 docPath）；
@@ -12,22 +13,24 @@
  * - 右键 `store.openContextMenu`（target 带 docPath / nodeUid），菜单由 ContextMenu.vue 渲染；
  * - `v-html` 仅用于 store 生成的清洗后 `node.html`（图片节点），并绑定链接点击委托。
  */
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
-import type { EntryWeight, LoreNode, LoreRelationEndpoint, LoreRelationView } from '../core/types'
+import ImageTools from './ImageTools.vue'
+import { insideSelection, menuLinkAt } from './common/menu-target'
+import { imageSettings } from './common/image-display'
+import { WORKBENCH } from './workbench'
+import { computed, inject, onBeforeUnmount, ref } from 'vue'
+import type { LoreNode, LoreRelationEndpoint, LoreRelationView } from '../core/types'
 import { relationsOf } from '../core/relations'
 import type { RelationEndpointInfo } from '../core/relations'
 import { loreDescendants, loreSibling } from '../core/tree'
 import { tagColor } from '../core/tags'
-import { entryWeightMeta, tagWeightOf } from '../core/weights'
 import { SUMMARY_TEXT_MAX_LENGTH } from '../core/constants'
 import { useLoreStore } from './lore-context'
 import OIcon from './components/OIcon.vue'
-import WeightIcon from './components/WeightIcon.vue'
 import InlineRichText, {
   beginLoreDrag,
   cancelLoreDrag,
-  captureLoreContextLink,
-  clearLoreContextInfo,
+  loreEditorState,
+  flushLoreEditor,
   finishLoreDrag,
   flushAllLoreEditors,
   openLoreHtmlClick,
@@ -47,12 +50,14 @@ const props = defineProps<{
 }>()
 
 const store = useLoreStore()
+const host = inject(WORKBENCH)!
 
 /* ------------------------------ 派生状态 ------------------------------ */
 
 const folded = computed<boolean>(() => {
-  const set = store.state.foldedByDoc[props.docPath] ?? store.state.foldedUids
-  return Boolean(set && set.has(props.node.uid))
+  const root = host.branch.value
+  if (root?.path === props.docPath && root.uid === props.node.uid) return host.branchCollapsed.value
+  return store.state.foldedUids.has(props.node.uid)
 })
 
 const searchTokens = computed<string[]>(() => (store.state.searchResult?.tokens ?? []).filter(Boolean))
@@ -83,9 +88,6 @@ const placeholder = computed<string>(() => {
   return '输入内容，回车新建节点…'
 })
 
-const weight = computed<EntryWeight>(() => store.effectiveWeightOf(props.docPath, props.node.uid))
-const weightMeta = computed(() => entryWeightMeta(weight.value))
-const showWeight = computed<boolean>(() => weight.value !== 'standard')
 const tags = computed<string[]>(() => props.node.tags ?? [])
 
 const relViews = computed<LoreRelationView[]>(() => {
@@ -122,6 +124,7 @@ const imageMissing = computed<string>(() => {
   const html = props.node.html || ''
   if (/\ssrc\s*=/.test(html)) return ''
   const first = props.node.images?.[0]
+  if (first && imageSettings(store, props.node)?.[0]?.hidden) return ''
   return first?.target || props.node.text || '未知图片'
 })
 
@@ -215,15 +218,14 @@ function lookupEndpoint(endpoint: LoreRelationEndpoint): RelationEndpointInfo {
 
 function toggleFold(): void {
   if (!props.hasChildren) return
-  store.toggleFold(props.docPath, props.node.uid)
+  host.toggleOutlineFold(props.docPath, props.node.uid)
 }
 
 function onBulletClick(): void {
   if (Date.now() - writeDragState.lastEndAt < 250) return
   const docPath = props.docPath
   if (!store.state.docsByPath[docPath]) return
-  store.selectNode(docPath, props.node.uid, { recordHistory: false, reveal: false })
-  store.setNavFocus(docPath, props.node.uid)
+  host.enterBranch(docPath, props.node.uid)
 }
 
 let pointerCleanup: (() => void) | null = null
@@ -270,33 +272,27 @@ function onBulletPointerDown(event: PointerEvent): void {
 
 /* ------------------------------ 行交互 ------------------------------ */
 
-function placeCaretFromPoint(event: MouseEvent, textEl: HTMLElement): void {
-  const selection = window.getSelection()
-  if (!selection) return
-  const existing = selection.rangeCount > 0 ? selection.getRangeAt(0) : null
-  if (existing && !existing.collapsed && textEl.contains(existing.commonAncestorContainer)) return
-  const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null }
-  if (typeof doc.caretRangeFromPoint !== 'function') return
-  try {
-    const range = doc.caretRangeFromPoint(event.clientX, event.clientY)
-    if (!range || !textEl.contains(range.startContainer)) return
-    selection.removeAllRanges()
-    selection.addRange(range)
-  } catch {
-    /* ignore */
-  }
-}
-
 function onContextMenu(event: MouseEvent): void {
   event.preventDefault()
   event.stopPropagation()
-  const target = event.target as HTMLElement | null
-  const textEl =
-    target && typeof target.closest === 'function'
-      ? (target.closest('.rl-row__text') as HTMLElement | null)
-      : null
-  if (textEl) placeCaretFromPoint(event, textEl)
-  captureLoreContextLink(event, props.docPath, props.node.uid)
+  if (loreEditorState.composing || !flushLoreEditor(props.docPath, props.node.uid)) return
+  const field = (event.target as Element)?.closest<HTMLElement>('.rl-row__text')
+  const selection = window.getSelection()
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null
+  const selected = field && range && insideSelection(range, field, event.clientX, event.clientY)
+  const link = selected ? undefined : menuLinkAt(event)
+  if (!selected) {
+    if (range && !range.collapsed) selection?.removeAllRanges()
+    if (field && !link) {
+      field.focus({ preventScroll: true })
+      const doc = field.ownerDocument as Document & { caretRangeFromPoint?(x: number, y: number): Range | null }
+      const point = doc.caretRangeFromPoint?.(event.clientX, event.clientY)
+      if (point && field.contains(point.startContainer)) {
+        selection?.removeAllRanges()
+        selection?.addRange(point)
+      }
+    }
+  }
   if (store.state.activeDocPath === props.docPath && store.state.activeUid !== props.node.uid) {
     store.selectNode(props.docPath, props.node.uid, { recordHistory: false, reveal: false })
   }
@@ -304,27 +300,12 @@ function onContextMenu(event: MouseEvent): void {
     x: event.clientX,
     y: event.clientY,
     target: {
-      anchor: 'row',
+      anchor: selected ? 'editor' : 'row', viewId: host.id, link,
       docPath: props.docPath,
       nodeUid: props.node.uid,
       selectedUids: [props.node.uid],
     },
   })
-}
-
-function onDblClick(event: MouseEvent): void {
-  const target = event.target as HTMLElement | null
-  if (
-    target &&
-    typeof target.closest === 'function' &&
-    target.closest(
-      'button, a, .rl-chip, .rl-row__actions, .rl-link, .rl-image, .rl-row__fold, .rl-row__bullet'
-    )
-  ) {
-    return
-  }
-  flushAllLoreEditors()
-  store.selectNode(props.docPath, props.node.uid, { switchView: 'detail' })
 }
 
 function onImageClick(event: MouseEvent): void {
@@ -338,15 +319,8 @@ function addChild(): void {
     showLoreHint('无法添加子节点（图片节点为叶子）')
     return
   }
-  unfoldLoreAncestors(store, props.docPath, uid)
+  unfoldLoreAncestors(store, props.docPath, uid, false, host.branch.value?.uid)
   void revealAndFocusLoreRow(uid, 'start')
-}
-
-function deleteRow(): void {
-  if (!flushAllLoreEditors()) return
-  const ok = store.deleteNode(props.docPath, props.node.uid)
-  if (!ok) showLoreHint('删除节点失败')
-  if (writeDragState.active && writeDragState.sourceUid === props.node.uid) cancelLoreDrag()
 }
 
 function openRowMenu(event: MouseEvent): void {
@@ -354,7 +328,7 @@ function openRowMenu(event: MouseEvent): void {
   const rect = anchor?.getBoundingClientRect()
   const x = rect ? rect.left : event.clientX
   const y = rect ? rect.bottom + 4 : event.clientY
-  clearLoreContextInfo()
+  if (loreEditorState.composing) return
   if (store.state.activeDocPath === props.docPath && store.state.activeUid !== props.node.uid) {
     store.selectNode(props.docPath, props.node.uid, { recordHistory: false, reveal: false })
   }
@@ -362,7 +336,7 @@ function openRowMenu(event: MouseEvent): void {
     x,
     y,
     target: {
-      anchor: 'row',
+      anchor: 'row', viewId: host.id,
       docPath: props.docPath,
       nodeUid: props.node.uid,
       selectedUids: [props.node.uid],
@@ -370,14 +344,12 @@ function openRowMenu(event: MouseEvent): void {
   })
 }
 
-/* ------------------------------ 权重 / 标签 / 关系 chips ------------------------------ */
+/* ------------------------------ 标签 / 关系 chips ------------------------------ */
 
 function openTagPanelFromEvent(event: MouseEvent): void {
-  store.openTagPanel(
-    { docPath: props.docPath, uid: props.node.uid },
-    event.clientX + 8,
-    event.clientY + 8
-  )
+  if (loreEditorState.composing || !flushAllLoreEditors()) return
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  store.openTagPanel({ docPath: props.docPath, uid: props.node.uid }, rect.right - 360, rect.bottom + 6)
 }
 
 function openRelationPanelFromEvent(event: MouseEvent): void {
@@ -391,105 +363,37 @@ function openRelationPanelFromEvent(event: MouseEvent): void {
 function tagChipStyle(tag: string): Record<string, string> {
   const color = tagColor(tag)
   return {
-    color,
-    borderColor: `color-mix(in srgb, ${color} 42%, transparent)`,
-    background: `color-mix(in srgb, ${color} 10%, transparent)`,
+    color: `color-mix(in srgb, ${color} 40%, var(--rl-ink))`,
+    borderColor: 'transparent',
+    background: `color-mix(in srgb, ${color} 9%, var(--rl-paper))`,
   }
-}
-
-function tagWeightOfName(tag: string): EntryWeight {
-  return tagWeightOf(store.state.meta.tagMeta, tag)
 }
 
 function isTagMatched(tag: string): boolean {
   if (!searchActive.value) return false
   const low = String(tag || '').toLowerCase()
-  return searchTokens.value.some((token) => low.includes(token))
+  return searchTokens.value.some(token => token.startsWith('#') ? low === token.slice(1) : low.includes(token))
 }
+
+// 保持标签筛选命中可见，长列表通过「+N」展开，不挤占正文。
+const expanded = ref(false)
+const shownTags = computed(() => {
+  if (expanded.value || tags.value.length <= 2) return tags.value
+  const matches = tags.value.filter(isTagMatched)
+  return [...matches, ...tags.value.filter(t => !isTagMatched(t))].slice(0, 2)
+})
 
 function filterByTag(tag: string): void {
   const name = String(tag || '').trim()
   if (!name) return
-  flushAllLoreEditors()
-  store.setSearchQuery(name)
-}
-
-/* ------------------------------ 关系悬停浮层 ------------------------------ */
-
-const relPop = ref<{ x: number; y: number; flip: boolean } | null>(null)
-const relPopEl = ref<HTMLElement | null>(null)
-let relPopTimer: ReturnType<typeof setTimeout> | null = null
-
-function showRelPop(event: MouseEvent): void {
-  if (!relChip.value) return
-  if (relPopTimer) clearTimeout(relPopTimer)
-  const anchor = event.currentTarget as HTMLElement
-  const rect = anchor.getBoundingClientRect()
-  const flip = rect.bottom > window.innerHeight - 220 && rect.top > 220
-  relPop.value = {
-    x: Math.max(8, Math.min(rect.left, window.innerWidth - 300)),
-    y: flip ? rect.top - 6 : rect.bottom + 6,
-    flip,
-  }
-  void nextTick(() => {
-    const el = relPopEl.value
-    if (!el || !relPop.value) return
-    const box = el.getBoundingClientRect()
-    const pad = 8
-    const gap = 6
-    const width = box.width || 300
-    const height = box.height || 120
-    let x = rect.left + width <= window.innerWidth - pad ? rect.left : rect.right - width
-    x = Math.max(pad, Math.min(x, window.innerWidth - width - pad))
-    let nextFlip = false
-    let y = rect.bottom + gap
-    if (y + height > window.innerHeight - pad) {
-      if (rect.top - gap - height >= pad) {
-        nextFlip = true
-        y = rect.top - gap
-      } else {
-        y = Math.max(pad, window.innerHeight - height - pad)
-      }
-    }
-    relPop.value = { x, y, flip: nextFlip }
-  })
-}
-
-function hideRelPopSoon(): void {
-  if (relPopTimer) clearTimeout(relPopTimer)
-  relPopTimer = setTimeout(() => {
-    relPop.value = null
-  }, 220)
-}
-
-function keepRelPop(): void {
-  if (relPopTimer) clearTimeout(relPopTimer)
-}
-
-function onRelPopPick(view: LoreRelationView): void {
-  relPop.value = null
-  if (!view.resolved) {
-    showLoreHint('该关系的目标已失效，可在关系面板中删除')
-    return
-  }
-  if (view.target) {
-    store.selectNode(view.target.docPath, view.target.uid)
-    return
-  }
-  if (view.other.kind === 'set') {
-    store.selectDocument(view.other.docPath)
-    return
-  }
-  if (view.other.kind === 'note') {
-    void store.openNote(view.other.path)
-  }
+  if (!flushAllLoreEditors()) return
+  store.setSearchQuery(store.state.searchQuery === '#' + name ? '' : '#' + name)
 }
 
 /* ------------------------------ 生命周期 ------------------------------ */
 
 onBeforeUnmount(() => {
   pointerCleanup?.()
-  if (relPopTimer) clearTimeout(relPopTimer)
   if (writeDragState.active && writeDragState.sourceUid === props.node.uid) cancelLoreDrag()
 })
 </script>
@@ -501,21 +405,15 @@ onBeforeUnmount(() => {
     :data-uid="node.uid"
     :data-doc-path="docPath"
     :data-depth="depth"
+    :data-row-index="rowIndex"
     :data-block-type="node.blockType"
     :style="{ '--rl-depth': Math.max(0, depth) }"
     role="treeitem"
     :aria-expanded="hasChildren ? !effectiveFolded : undefined"
     :aria-selected="active"
     @contextmenu="onContextMenu"
-    @dblclick="onDblClick"
   >
-    <span
-      v-for="d in Math.max(0, depth)"
-      :key="d"
-      class="rl-row__guide"
-      :style="{ left: (d - 1) * 22 + 37 + 'px' }"
-      aria-hidden="true"
-    />
+    <span v-if="depth > 0" class="rl-row__guide" aria-hidden="true" />
 
     <button
       type="button"
@@ -523,8 +421,7 @@ onBeforeUnmount(() => {
       :class="{ 'is-folded': effectiveFolded, 'is-placeholder': !hasChildren }"
       :disabled="!hasChildren"
       :aria-expanded="hasChildren ? !effectiveFolded : undefined"
-      :aria-label="effectiveFolded ? '展开子节点' : '折叠子节点'"
-      :title="hasChildren ? (effectiveFolded ? '展开子节点' : '折叠子节点') : ''"
+      v-label="hasChildren ? (effectiveFolded ? '展开子节点' : '折叠子节点') : undefined"
       @mousedown.prevent
       @click.stop="toggleFold"
     >
@@ -541,8 +438,8 @@ onBeforeUnmount(() => {
         'is-heading': node.blockType === 'heading',
         'is-image': isImage,
       }"
-      :title="`单击进入/聚焦分支，按住拖动排序或重挂：${node.text || '（空节点）'}`"
-      :aria-label="`聚焦分支：${node.text || '空节点'}`"
+      v-label="'单击聚焦分支，拖动调整层级'"
+      :aria-description="node.text || '空节点'"
       @pointerdown="onBulletPointerDown"
       @click.stop="onBulletClick"
       @dblclick.stop
@@ -563,34 +460,27 @@ onBeforeUnmount(() => {
         <span v-if="imageMissing" class="rl-row__image-missing">图片未找到：{{ imageMissing }}</span>
       </template>
 
-      <span v-if="leafSummary" class="rl-row__summary" :title="leafSummary">{{ leafSummary }}</span>
+      <ImageTools v-for="(image, i) in node.images" :key="image.raw + i" :node="node" :image="image" :index="i" />
+      <span v-if="leafSummary" class="rl-row__summary" :aria-description="leafSummary">{{ leafSummary }}</span>
 
-      <span v-if="showWeight || tags.length" class="rl-row__chips">
+      <span v-if="tags.length" class="rl-row__chips">
         <button
-          v-if="showWeight"
-          type="button"
-          class="rl-chip is-weight"
-          :class="`is-${weight}`"
-          :title="`条目权重：${weightMeta.label}（点击编辑标签与权重）`"
-          @mousedown.prevent
-          @click.stop="openTagPanelFromEvent"
-        >
-          <WeightIcon :weight="weight" :size="11" />
-          <span>{{ weightMeta.label }}</span>
-        </button>
-        <button
-          v-for="tag in tags"
+          v-for="tag in shownTags"
           :key="tag"
           type="button"
           class="rl-chip is-tag"
           :class="{ 'is-active': isTagMatched(tag) }"
           :style="tagChipStyle(tag)"
-          :title="`按标签筛选「${tag}」`"
+          :aria-description="`按标签筛选「${tag}」`"
           @mousedown.prevent
           @click.stop="filterByTag(tag)"
         >
-          <WeightIcon v-if="tagWeightOfName(tag) !== 'standard'" :weight="tagWeightOfName(tag)" :size="10" />
-          <span>{{ tag }}</span>
+          <span>#{{ tag }}</span>
+        </button>
+        <button v-if="tags.length > 2" class="rl-chip rl-tags-more" type="button"
+          :aria-expanded="expanded" v-label="expanded ? '收起标签' : '显示全部标签'"
+          @mousedown.prevent @click.stop="expanded = !expanded">
+          {{ expanded ? '收起' : '+' + (tags.length - shownTags.length) }}
         </button>
       </span>
     </div>
@@ -601,11 +491,9 @@ onBeforeUnmount(() => {
         class="rl-chip is-relation"
         :class="{ 'is-unresolved': relChip.unresolved }"
         :style="relChipStyle"
-        :title="`关联关系 ${relChip.count} 条 · 悬停查看 · 点击设置`"
+        :aria-description="`关联关系 ${relChip.count} 条，点击设置`"
         @mousedown.prevent
         @click.stop="openRelationPanelFromEvent"
-        @mouseenter="showRelPop"
-        @mouseleave="hideRelPopSoon"
       >
         <OIcon name="link" :size="11" />
         <span>{{ relChip.label }}</span>
@@ -613,11 +501,14 @@ onBeforeUnmount(() => {
     </span>
 
     <span class="rl-row__actions">
+      <button type="button" class="rl-row__action rl-tag-action" v-label="'编辑标签'"
+        @mousedown.prevent @click.stop="openTagPanelFromEvent">
+        <OIcon name="tag" :size="13" />
+      </button>
       <button
         type="button"
         class="rl-row__action"
-        title="添加子节点"
-        aria-label="添加子节点"
+        v-label="'添加子节点'"
         @mousedown.prevent
         @click.stop="addChild"
       >
@@ -625,76 +516,32 @@ onBeforeUnmount(() => {
       </button>
       <button
         type="button"
-        class="rl-row__action"
-        title="节点菜单（格式 / 标签 / 关系 / 复制 / 删除）"
-        aria-label="节点菜单"
+        class="rl-row__action rl-row-menu"
+        v-label="'节点菜单'"
         @mousedown.prevent
         @click.stop="openRowMenu"
       >
         ···
       </button>
-      <button
-        type="button"
-        class="rl-row__action is-danger"
-        title="删除节点（可撤销）"
-        aria-label="删除节点"
-        @mousedown.prevent
-        @click.stop="deleteRow"
-      >
-        <OIcon name="close" :size="12" />
-      </button>
     </span>
-
-    <!-- 关系摘要悬停浮层（Teleport 到 body，避免被滚动容器裁切） -->
-    <Teleport to="body">
-      <div
-        v-if="relPop && relViews.length"
-        ref="relPopEl"
-        class="rl-root rl-portal rl-rel-pop"
-        :class="{ 'is-flip': relPop.flip }"
-        :style="{ left: relPop.x + 'px', top: relPop.y + 'px' }"
-        role="tooltip"
-        @mouseenter="keepRelPop"
-        @mouseleave="hideRelPopSoon"
-        @contextmenu.prevent
-      >
-        <div class="rl-rel-pop__head">关联关系 · {{ relViews.length }}</div>
-        <ul class="rl-rel-pop__list">
-          <li v-for="view in relViews" :key="view.relation.id">
-            <button
-              type="button"
-              class="rl-rel-pop__row"
-              :class="{ 'is-unresolved': !view.resolved }"
-              :title="view.resolved ? '点击跳转到对端条目' : '目标已失效'"
-              @click="onRelPopPick(view)"
-            >
-              <span class="rl-rel-pop__arrow" :style="{ color: view.color }">
-                {{ view.direction === 'out' ? '→' : '←' }}
-              </span>
-              <span class="rl-rel-pop__label" :style="{ color: view.color }">{{ view.label }}</span>
-              <span class="rl-rel-pop__title">{{ view.otherTitle || '（未命名）' }}</span>
-              <span v-if="view.otherSubtitle" class="rl-rel-pop__sub">{{ view.otherSubtitle }}</span>
-              <span v-if="view.description" class="rl-rel-pop__desc">{{ view.description }}</span>
-            </button>
-          </li>
-        </ul>
-      </div>
-    </Teleport>
   </div>
 </template>
 
 <style scoped>
 .rl-row {
+  --rl-indent-offset: min(var(--rl-indent-limit, 300px), var(--rl-depth, 0) * var(--rl-row-indent));
+  --rl-fold-width: 18px;
+  --rl-first-line-size: 1em;
+  --rl-row-start: 8px;
   position: relative;
   display: flex;
   align-items: flex-start;
   gap: 4px;
-  padding: 3px 10px 3px calc(8px + var(--rl-depth, 0) * 22px);
+  padding: 3px 10px 3px calc(var(--rl-row-start) + var(--rl-indent-offset));
   border-radius: var(--rl-radius-s);
   color: var(--rl-text);
   line-height: 1.62;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 30px;
+  contain: layout style;
 }
 
 .rl-row:hover {
@@ -702,7 +549,7 @@ onBeforeUnmount(() => {
 }
 
 .rl-row.is-active {
-  background: var(--rl-bg-active);
+  background: var(--rl-accent-wash);
 }
 
 .rl-row.is-active::before {
@@ -732,7 +579,7 @@ onBeforeUnmount(() => {
 .rl-row.is-drop-after::after {
   content: '';
   position: absolute;
-  left: calc(8px + var(--rl-depth, 0) * 22px);
+  left: calc(var(--rl-row-start) + var(--rl-indent-offset));
   right: 10px;
   height: 2px;
   border-radius: 1px;
@@ -756,22 +603,24 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--rl-accent) 9%, transparent);
 }
 
+/* 每条线对准祖先箭头中心。缩进封顶时，裁掉离本行箭头过近的线。 */
 .rl-row__guide {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--rl-border);
-  opacity: 0.55;
+  inset-block: 0;
+  left: calc(var(--rl-row-start) + (var(--rl-fold-width) - 1px) / 2);
+  width: max(0px, calc(var(--rl-indent-offset) - 9px));
+  color: var(--rl-border);
+  background: linear-gradient(to right, currentColor 1px, transparent 1px) 0 0 / var(--rl-row-indent) 100% repeat-x;
+  opacity: .55;
   pointer-events: none;
 }
 
 .rl-row__fold {
-  flex: 0 0 18px;
+  flex: 0 0 var(--rl-fold-width);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
+  width: var(--rl-fold-width);
   height: 24px;
   margin: 0;
   padding: 0;
@@ -788,12 +637,11 @@ onBeforeUnmount(() => {
   color: var(--rl-text);
 }
 
-.rl-row__fold.is-folded {
-  transform: rotate(0deg);
-}
-
-.rl-row__fold:not(.is-folded) {
-  transform: rotate(90deg);
+/* 只转动图标，按钮热区在两种状态下保持不变。 */
+.rl-row__fold :deep(svg) { transition: transform 120ms ease }
+.rl-row__fold:not(.is-folded) :deep(svg) { transform: rotate(90deg) }
+@media (prefers-reduced-motion: reduce) {
+  .rl-row__fold :deep(svg) { transition: none }
 }
 
 .rl-row__fold.is-placeholder {
@@ -814,6 +662,11 @@ onBeforeUnmount(() => {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.rl-row__fold, .rl-row__bullet {
+  font-size: inherit;
+  margin-top: max(0px, calc(var(--rl-first-line-size) * var(--rl-writing-leading, 1.7) / 2 - 11px));
 }
 
 .rl-row__bullet::before {
@@ -872,21 +725,18 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
+.rl-row.heading-1 { --rl-first-line-size: 1.28em }
+.rl-row.heading-2 { --rl-first-line-size: 1.13em }
+.rl-row.heading-3 { --rl-first-line-size: 1.02em }
+.rl-row.has-children:not(.is-heading) { --rl-first-line-size: 1.045em }
+.rl-row .rl-row__main { font-size: var(--rl-first-line-size) }
+
 .rl-row.heading-1 .rl-row__main {
-  font-size: 1.14rem;
   letter-spacing: 0.01em;
 }
 
-.rl-row.heading-2 .rl-row__main {
-  font-size: 1.04rem;
-}
-
-.rl-row.heading-3 .rl-row__main {
-  font-size: 0.97rem;
-}
-
 .rl-row.is-heading {
-  margin-top: 8px;
+  margin-top: 14px;
 }
 
 .rl-row.is-quote .rl-row__main {
@@ -925,16 +775,20 @@ onBeforeUnmount(() => {
 .rl-row__summary {
   flex: 1 0 100%;
   display: block;
-  color: var(--rl-text-faint);
-  font-size: 0.78rem;
-  line-height: 1.45;
+  color: var(--rl-text-muted);
+  font-size: var(--rl-fs-xs);
+  font-weight: 400;
+  font-family: var(--rl-font-ui);
+  line-height: 1.65;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .rl-row__chips {
-  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -963,12 +817,6 @@ onBeforeUnmount(() => {
 
 .rl-chip:hover {
   filter: brightness(1.12);
-}
-
-.rl-chip.is-weight {
-  color: var(--rl-text);
-  border-color: var(--rl-border-strong);
-  background: var(--rl-bg-secondary);
 }
 
 .rl-chip.is-tag.is-active {
@@ -1035,83 +883,28 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 关系悬停浮层（Teleport 到 body） */
-.rl-rel-pop {
-  position: fixed;
-  z-index: 995;
-  width: 300px;
-  max-width: calc(100vw - 16px);
-  max-height: 280px;
-  overflow-y: auto;
-  padding: 6px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-m);
-  background: var(--rl-bg);
-  color: var(--rl-text);
-  box-shadow: var(--rl-shadow-l);
-  font-family: var(--rl-font);
-}
+.rl-row :is(.rl-row__bullet, .rl-row__action, .rl-row__fold) { box-shadow: none }
+.rl-row .rl-chip.is-tag { border-radius: var(--rl-radius-s) }
+.rl-row.has-children:not(.is-active) .rl-row__bullet::before { background: var(--rl-text-muted) }
+.rl-row .rl-tags-more { color: var(--rl-ink-muted); background: var(--rl-paper-sink) }
+.rl-row .rl-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rl-row .rl-chip { font: var(--rl-fs-xs)/1.3 var(--rl-font-ui); box-shadow: none }
+:where(.rl-outline-compact) .rl-row { --rl-row-indent: 14px; padding-right: 2px; gap: 2px }
+:where(.rl-outline-compact) .rl-row__actions .rl-row__action:not(.rl-row-menu) { display: none }
+:where(.rl-outline-compact) .rl-row__action { width: 28px; height: 28px }
+:where(.rl-outline-compact) .rl-row__rel { max-width: 56px }
+:where(.rl-outline-compact) .rl-row__rel .rl-chip { min-width: 0; max-width: 100% }
+:where(.rl-outline-slim) .rl-row { --rl-row-indent: 10px }
+:where(.rl-outline-slim) .rl-row__rel { max-width: 28px }
+:where(.rl-outline-slim) .rl-row__rel span { display: none }
 
-.rl-rel-pop__head {
-  padding: 2px 6px 6px;
-  color: var(--rl-text-muted);
-  font-size: 0.74rem;
-  letter-spacing: 0.04em;
+.rl-row.has-children:not(.is-heading) .rl-row__main { font-weight: 550 }
+.rl-row.is-heading :deep(.rl-row__text), .rl-row.has-children :deep(.rl-row__text) {
+  font-family: var(--rl-heading-font, var(--font-text));
+  letter-spacing: .015em;
 }
-
-.rl-rel-pop__list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.rl-rel-pop__row {
-  display: grid;
-  grid-template-columns: auto auto 1fr;
-  align-items: baseline;
-  gap: 2px 6px;
-  width: 100%;
-  padding: 5px 6px;
-  border: none;
-  border-radius: var(--rl-radius-s);
-  background: transparent;
-  color: var(--rl-text);
-  font-size: 0.8rem;
-  text-align: left;
-  cursor: pointer;
-}
-
-.rl-rel-pop__row:hover {
-  background: var(--rl-bg-hover);
-}
-
-.rl-rel-pop__row.is-unresolved {
-  opacity: 0.62;
-  text-decoration: line-through dotted;
-}
-
-.rl-rel-pop__arrow {
-  font-size: 0.78rem;
-}
-
-.rl-rel-pop__label {
-  font-weight: 600;
-}
-
-.rl-rel-pop__title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.rl-rel-pop__sub,
-.rl-rel-pop__desc {
-  grid-column: 1 / -1;
-  color: var(--rl-text-muted);
-  font-size: 0.72rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.rl-row.is-heading { margin-block: .9em .24em }
+.rl-row[data-depth="0"]:not([data-row-index="0"], .is-heading) { margin-top: .46em }
+.rl-row.is-active .rl-row__guide { color: var(--rl-accent-line); opacity: 1 }
+.rl-row .rl-row__action { font-family: var(--rl-font-ui) }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 侧边 / 浮层预览（Peek，零 props 容器，移植自桌面端 `src/components/skins/latent/lore/LorePeek.vue`）。
  *
@@ -270,7 +271,7 @@ function onLayerClose(): void {
     @move="onMove"
     @close="onLayerClose"
   >
-    <section class="rl-peek" role="dialog" aria-label="侧边查看">
+    <section class="rl-peek" role="dialog" v-label="'侧边查看'">
       <header class="rl-peek__head">
         <span class="rl-peek__title">
           <OIcon name="expand" :size="13" />
@@ -281,9 +282,9 @@ function onLayerClose(): void {
             type="button"
             class="rl-icon-btn"
             :class="{ 'is-active': peek.pinned }"
-            :title="peek.pinned ? '取消固定' : '固定预览（不随点击外部关闭）'"
+            :aria-description="peek.pinned ? '取消固定' : '固定预览（不随点击外部关闭）'"
             :aria-pressed="peek.pinned"
-            aria-label="固定预览"
+            v-label="'固定预览'"
             @click="togglePin"
           >
             <OIcon name="pin" :size="13" />
@@ -291,8 +292,8 @@ function onLayerClose(): void {
           <button
             type="button"
             class="rl-icon-btn"
-            title="关闭侧边查看（Esc）"
-            aria-label="关闭侧边查看"
+            aria-description="关闭侧边查看（Esc）"
+            v-label="'关闭侧边查看'"
             @click="close"
           >
             <OIcon name="close" :size="14" />
@@ -309,9 +310,9 @@ function onLayerClose(): void {
               <OIcon :name="headerKind.icon" :size="12" />
               <span>{{ headerKind.label }}</span>
             </span>
-            <span class="rl-peek__subtitle" :title="content.subtitle">{{ content.subtitle }}</span>
+            <span class="rl-peek__subtitle" :aria-description="content.subtitle">{{ content.subtitle }}</span>
           </div>
-          <h2 class="rl-peek__heading" :title="content.title">{{ content.title }}</h2>
+          <h2 class="rl-peek__heading" :aria-description="content.title">{{ content.title }}</h2>
 
           <template v-if="content.resolved">
             <div
@@ -340,7 +341,7 @@ function onLayerClose(): void {
                   :key="child.uid"
                   type="button"
                   class="rl-peek__child"
-                  :title="`预览子条目：${child.text}`"
+                  :aria-description="`预览子条目：${child.text}`"
                   @click="peekChild(child)"
                 >
                   <span class="rl-peek__child-dot" aria-hidden="true" />
@@ -360,7 +361,7 @@ function onLayerClose(): void {
               （没有更深的内容）
             </p>
 
-            <div class="rl-peek__counts" aria-label="引用与关系统计">
+            <div class="rl-peek__counts" v-label="'引用与关系统计'">
               <span>{{ content.backlinkCount }} 处引用</span>
               <span aria-hidden="true">·</span>
               <span>{{ content.relationCount }} 条设定关系</span>

@@ -3,7 +3,7 @@
  *
  * 职责（docs/CONTRACTS.md ③ / ⑦ / 2.4）：
  * - 载入 data.json（settings / meta / ui）与设定文件夹全部 Markdown，解析为 `LoreDocument → LoreNode` 树；
- * - 提供状态 `LoreStoreState`（Vue `reactive`）与全部动作 `LoreStore`（结构编辑、标签/权重/关系、双链、导入/图片、撤销重做、UI 记忆）；
+ * - 提供状态 `LoreStoreState`（Vue `reactive`）与全部动作 `LoreStore`（结构编辑、标签/关系、双链、导入/图片、撤销重做、UI 记忆）；
  * - 所有写回经 `VaultIO`（350ms 防抖 / 首次备份 / 自身写入回声抑制 / CAS 冲突保护 / 外部事件迁移）；
  * - 结构动作一律「候选树 → validateLoreTreeInvariants → 提交」；失败不修改、不压历史。
  *
@@ -13,7 +13,8 @@
  * `normalizePluginData` 以具名导出实现于本文件（签名与 2.4 一致），后续可直接迁移/转发到独立文件。
  */
 
-import { reactive } from 'vue'
+import { reactive, shallowReactive } from 'vue'
+import { normalizeOrbitViews, sanitizeOrbitState } from '../core/orbit-state'
 import {
   DATA_SAVE_DEBOUNCE_MS,
   DEFAULT_ATTACHMENT_SUBFOLDER,
@@ -30,7 +31,6 @@ import type {
   AddNodeInput,
   AddRelationInput,
   CreateLinkedNodeInput,
-  EntryWeight,
   ImageImportInput,
   ImageImportResult,
   ImportMarkdownOptions,
@@ -74,7 +74,6 @@ import type {
   LoreSearchResult,
   LoreSelectDocumentOptions,
   LoreSelectNodeOptions,
-  LoreTagMetaEntry,
   LoreTitleMode,
   LoreTreeDirection,
   LoreTreeEdgeStyle,
@@ -121,6 +120,7 @@ import {
 import { parseLoreImport, parseLoreMarkdown, splitSourceLines } from '../core/markdown-parse'
 import {
   serializeClipboardMarkdown,
+  separateQuotes,
   serializeLoreDocument,
   serializeLoreNodeLine,
   serializeNodeSubtreeMarkdown,
@@ -136,16 +136,9 @@ import {
   resolveDocumentAppendParent,
   resolveLastChildTarget,
   subtreeNodes,
-  uiKeyToUidMap,
   validateLoreTreeInvariants,
 } from '../core/tree'
 import { applyLoreMovePlan, planLoreMove } from '../core/move'
-import {
-  DEFAULT_ENTRY_WEIGHT,
-  isValidEntryWeight,
-  resolveEntryWeight,
-  tagMetaCreatedAt,
-} from '../core/weights'
 import { KINDS } from '../core/kinds'
 import { normalizeTagName, sanitizeNodeTags } from '../core/tags'
 import {
@@ -176,7 +169,7 @@ import {
 import { resolveDocumentCreatePath, sanitizeDocumentTitle } from '../core/doc-path'
 import { isImageFileName, sanitizeAttachmentName } from '../core/media'
 import { clampWidth, resetWidth } from '../core/lore-layout'
-import { loreFoldedIdsForLevel } from '../core/layout'
+import { loreFoldedIdsForLevel, loreInitialFoldedIds } from '../core/layout'
 import { loreNavCollapseIds } from '../core/nav-tree'
 import { VaultIO } from './vault-io'
 import { canRedo, canUndo, checkpointLore, createLoreHistory, stepLoreHistory } from './history'
@@ -274,9 +267,8 @@ export function createDefaultUiState(settings: LoreSettings): LoreUiState {
     scope: 'all',
     navFold: [],
     folded: {},
-    widths: { nav: 220, list: 300, detail: 348 },
+    widths: { nav: 220, detail: 348 },
     navClosed: false,
-    listClosed: false,
     detailClosed: false,
     treeDirection: settings.defaultTreeDirection,
     treeEdgeStyle: settings.defaultTreeEdgeStyle,
@@ -295,10 +287,6 @@ function sanitizeNodeMetaValue(raw: Record<string, unknown>): { entry: LoreNodeM
   let hasField = false
   if (Array.isArray(raw.tags)) {
     entry.tags = sanitizeNodeTags(raw.tags.filter((t): t is string => typeof t === 'string'))
-    hasField = true
-  }
-  if ('weight' in raw) {
-    entry.weight = isValidEntryWeight(raw.weight) ? raw.weight : null
     hasField = true
   }
   if ('kind' in raw) {
@@ -410,26 +398,19 @@ function normalizeMetaInternal(raw: unknown, now: () => number, warnings: string
   }
 
   if (isRecord(raw.tagMeta)) {
+    const catalog: LoreMeta['tagMeta'] = Object.create(null)
     for (const [name, value] of Object.entries(raw.tagMeta)) {
       const clean = normalizeTagName(name)
       if (!clean) {
         warnings.push('meta.tagMeta 中有空标签名，已忽略')
         continue
       }
-      if (typeof value === 'number' && Number.isFinite(value)) {
-        // 旧格式：数字即 createdAt
-        meta.tagMeta[clean] = { weight: 'standard', createdAt: value }
-      } else if (isRecord(value)) {
-        const weight = isValidEntryWeight(value.weight) ? value.weight : 'standard'
-        const createdAt =
-          typeof value.createdAt === 'number' && Number.isFinite(value.createdAt)
-            ? value.createdAt
-            : now()
-        meta.tagMeta[clean] = { weight, createdAt }
-      } else {
-        meta.tagMeta[clean] = { weight: 'standard', createdAt: now() }
-      }
+      // 接受旧时间戳或对象记录，只保留标签的创建时间。
+      const created = isRecord(value) ? value.createdAt : value
+      const createdAt = typeof created === 'number' && Number.isFinite(created) ? created : now()
+      catalog[clean] = { createdAt }
     }
+    meta.tagMeta = catalog
   }
 
   if (Array.isArray(raw.relations)) {
@@ -518,6 +499,10 @@ function normalizePositions(raw: unknown): Record<string, LoreScrollPosition> {
         ? value.scrollTop
         : 0
     const pos: LoreScrollPosition = { scrollTop }
+    if (typeof value.rowKey === 'string' && value.rowKey && typeof value.rowOffset === 'number' && Number.isFinite(value.rowOffset)) {
+      pos.rowKey = value.rowKey
+      pos.rowOffset = Math.max(0, value.rowOffset)
+    }
     if (typeof value.scrollLeft === 'number' && Number.isFinite(value.scrollLeft)) {
       pos.scrollLeft = value.scrollLeft
     }
@@ -547,7 +532,7 @@ function normalizeMapViews(raw: unknown): Record<string, LoreMapViewport> {
 
 function normalizeNavLocation(raw: unknown): LoreNavigationLocation | null {
   if (!isRecord(raw)) return null
-  const view = pickEnum(raw.view, ['write', 'detail', 'map'] as const, 'write')
+  const view = pickEnum(raw.view, ['write', 'map', 'orbit'] as const, 'write')
   const docPath = typeof raw.docPath === 'string' && raw.docPath ? raw.docPath : null
   const blockId = typeof raw.blockId === 'string' && raw.blockId ? raw.blockId : null
   const weakKey = typeof raw.weakKey === 'string' && raw.weakKey ? raw.weakKey : null
@@ -579,7 +564,7 @@ export function normalizeUiState(raw: unknown, settings: LoreSettings): LoreUiSt
   if (!isRecord(raw)) return def
   const ui: LoreUiState = { ...def }
 
-  ui.view = pickEnum(raw.view, ['write', 'detail', 'map'] as const, settings.defaultView)
+  ui.view = pickEnum(raw.view, ['write', 'map', 'orbit'] as const, settings.defaultView)
   ui.activeDocPath = typeof raw.activeDocPath === 'string' && raw.activeDocPath ? raw.activeDocPath : null
   ui.activeBlockId = typeof raw.activeBlockId === 'string' && raw.activeBlockId ? raw.activeBlockId : null
   ui.activeWeakKey = typeof raw.activeWeakKey === 'string' && raw.activeWeakKey ? raw.activeWeakKey : null
@@ -602,22 +587,20 @@ export function normalizeUiState(raw: unknown, settings: LoreSettings): LoreUiSt
         if (typeof key === 'string' && parseUiKey(key) !== null) list.push(key)
       }
       const unique = [...new Set(list)]
-      if (unique.length > 0) folded[docPath] = unique
+      if (unique.length > 0 || (keys.length === 0 && /\.md$/i.test(docPath))) folded[docPath] = unique
     }
     ui.folded = folded
   }
 
   if (isRecord(raw.widths)) {
-    const widths = raw.widths as { nav?: unknown; list?: unknown; detail?: unknown }
+    const widths = raw.widths as { nav?: unknown; detail?: unknown }
     ui.widths = {
       nav: clampWidth('nav', (widths.nav ?? def.widths.nav) as number | string | null | undefined),
-      list: clampWidth('list', (widths.list ?? def.widths.list) as number | string | null | undefined),
       detail: clampWidth('detail', (widths.detail ?? def.widths.detail) as number | string | null | undefined),
     }
   }
 
   ui.navClosed = raw.navClosed === true
-  ui.listClosed = raw.listClosed === true
   ui.detailClosed = raw.detailClosed === true
   ui.treeDirection = pickEnum(raw.treeDirection, ['single', 'double'] as const, settings.defaultTreeDirection)
   ui.treeEdgeStyle = pickEnum(raw.treeEdgeStyle, ['elbow', 'curve'] as const, settings.defaultTreeEdgeStyle)
@@ -626,6 +609,7 @@ export function normalizeUiState(raw: unknown, settings: LoreSettings): LoreUiSt
   ui.referenceTab = pickEnum(raw.referenceTab, ['backlinks', 'toc', 'relations'] as const, 'backlinks')
   ui.positions = normalizePositions(raw.positions)
   ui.mapViews = normalizeMapViews(raw.mapViews)
+  if (raw.orbitViews) ui.orbitViews = normalizeOrbitViews(raw.orbitViews)
   ui.historyBack = normalizeNavLocations(raw.historyBack)
   ui.historyForward = normalizeNavLocations(raw.historyForward)
   return ui
@@ -755,17 +739,15 @@ function normalizeNodeContentForUpdate(
       .map((line) => line.trim())
       .filter(Boolean)
       .join('\n')
-    if (m === '') return null
     return { blockType: 'quote', markdown: m, heading: heading ?? 0, rawLevel: null }
   }
   if (blockType === 'text') {
     const m = input.trim()
-    if (m === '' || isForbiddenTextLine(m)) return null
+    if (isForbiddenTextLine(m)) return null
     return { blockType: 'text', markdown: m, heading: 0, rawLevel: null }
   }
   if (blockType === 'heading') {
     const m = input.trim()
-    if (m === '') return null
     const rl = rawLevel ?? Math.max(1, heading || 1)
     return {
       blockType: 'heading',
@@ -880,6 +862,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     canUndo: false,
     canRedo: false,
     historyDepth: { undo: 0, redo: 0 },
+    historyTick: 0,
     conflict: null,
   }) as unknown as LoreStoreState
 
@@ -901,6 +884,20 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
   const creatingDocs = new Set<string>()
 
   const histories = new Map<string, LoreHistoryState>()
+  const navigationGuards = new Set<() => boolean>()
+  function canNavigate(): boolean {
+    for (const guard of navigationGuards) if (!guard()) return false
+    return true
+  }
+  const revisions = shallowReactive(new WeakMap<LoreHistoryState, number>())
+  let historySequence = 0
+  function menuHistory(docPath: string) {
+    const stack = histories.get(docPath)
+    return {
+      canUndo: !!stack && canUndo(stack), canRedo: !!stack && canRedo(stack),
+      revision: stack ? revisions.get(stack) ?? 0 : 0,
+    }
+  }
   const uidSeqByDoc = new Map<string, number>()
   const embedCache = new Map<string, string | null>()
   const externalResolveCache = new Map<string, string | null>()
@@ -1085,12 +1082,14 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
   }
 
   function checkpointDoc(docPath: string, snapshot: LoreHistorySnapshot, group: string | null): void {
-    checkpointLore(getHistory(docPath), snapshot, {
+    const stack = getHistory(docPath)
+    checkpointLore(stack, snapshot, {
       group,
       at: now(),
       limit: state.settings.historyLimit,
       textGroupMs: HISTORY_TEXT_GROUP_MS,
     })
+    revisions.set(stack, ++historySequence)
     syncHistoryFlags()
   }
 
@@ -1120,16 +1119,30 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     state.activePath = node && index ? lorePath(index, node.uid) : []
   }
 
-  function uiKeyOfUid(docPath: string, uid: string): string | null {
-    const index = state.indexes[docPath]
-    if (!index) return null
+  // 树结构和内容变化时 store 都会更换 index。仅对每份索引建立一次双向键表。
+  const keyCache = new WeakMap<LoreNodeIndex, { uid: Map<string, string>; key: Map<string, string> }>()
+  function uiKeys(index: LoreNodeIndex) {
+    const cached = keyCache.get(index)
+    if (cached) return cached
+    const uid = new Map<string, string>()
+    const key = new Map<string, string>()
     for (const row of flattenAllRows(index)) {
-      if (row.node.uid === uid) return nodeUiKey(row.node, row.pathIndex)
+      const id = row.node.uid
+      const k = nodeUiKey(row.node, row.pathIndex)
+      key.set(id, k)
+      if (!uid.has(k)) uid.set(k, id)
     }
-    return null
+    const result = { uid, key }
+    keyCache.set(index, result)
+    return result
   }
 
-  function syncActiveUi(): void {
+  function uiKeyOfUid(docPath: string, uid: string): string | null {
+    const index = state.indexes[docPath]
+    return index ? uiKeys(index).key.get(uid) ?? null : null
+  }
+
+  function syncActiveUi(options?: { restoring?: boolean }): void {
     const docPath = state.activeDocPath
     const node = state.activeNode
     state.ui.activeDocPath = docPath
@@ -1141,8 +1154,19 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       state.ui.activeWeakKey = null
     }
     if (docPath) {
-      const prev = state.ui.positions[docPath] ?? { scrollTop: 0 }
-      state.ui.positions[docPath] = { ...prev, anchorBlockId: node?.blockId ?? null }
+      const ui = state.ui
+      const prev = ui.positions[docPath]
+      // 旧版全部展开时会删除 folded 键。已有阅读位置、导图视口或正在恢复的文档都沿用原状。
+      // 只在第一次直接进入导图时初始化，在写入首次阅读位置前一次性计算，视图挂载不再改折叠。
+      if (!prev && state.view === 'map' && !options?.restoring && !ui.mapViews[docPath] &&
+          !ui.folded[docPath] && state.activeIndex && state.activeIndex.live.length > 40) {
+        const tree = foldRootAndChildren(docPath)
+        if (tree) {
+          const initial = loreInitialFoldedIds(tree.rootUids, tree.childrenOf, { activeId: state.activeUid })
+          ui.folded[docPath] = foldKeys(docPath, initial)
+        }
+      }
+      ui.positions[docPath] = { ...(prev ?? { scrollTop: 0 }), anchorBlockId: node?.blockId ?? null }
     }
   }
 
@@ -1157,7 +1181,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       const keys = state.ui.folded[doc.docPath] ?? []
       const set = new Set<LoreNodeUid>()
       if (index && keys.length > 0) {
-        const map = uiKeyToUidMap(index)
+        const map = uiKeys(index).uid
         for (const key of keys) {
           const uid = map.get(key)
           if (uid) set.add(uid)
@@ -1176,7 +1200,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     const index = state.indexes[docPath]
     const keys = state.ui.folded[docPath]
     if (!index || !keys) return false
-    const map = uiKeyToUidMap(index)
+    const map = uiKeys(index).uid
     const kept = keys.filter((key) => map.has(key))
     if (kept.length === keys.length) return false
     if (kept.length === 0) delete state.ui.folded[docPath]
@@ -1188,8 +1212,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     const index = state.indexes[docPath]
     const keys = state.ui.folded[docPath]
     if (!index || !keys || keys.length === 0) return
-    const keyByUid = new Map<string, string>()
-    for (const row of flattenAllRows(index)) keyByUid.set(row.node.uid, nodeUiKey(row.node, row.pathIndex))
+    const keyByUid = uiKeys(index).key
     const remove = new Set<string>()
     for (const uid of uids) {
       if (!index.byId.has(uid)) continue
@@ -1201,8 +1224,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     }
     if (remove.size === 0) return
     const next = keys.filter((key) => !remove.has(key))
-    if (next.length === 0) delete state.ui.folded[docPath]
-    else if (next.length !== keys.length) state.ui.folded[docPath] = next
+    if (next.length !== keys.length) state.ui.folded[docPath] = next
   }
 
   function syncSearch(): void {
@@ -1391,29 +1413,22 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     return { title: basenameOfDoc(endpoint.path), subtitle: endpoint.path, resolved }
   }
 
-  function computeActiveRelations(): LoreRelationView[] {
-    const docPath = state.activeDocPath
-    const node = state.activeNode
-    if (!docPath || !node?.blockId) return []
-    return relationsOf(
-      state.meta.relations,
-      { kind: 'node', docPath, blockId: node.blockId },
-      endpointLookup
-    )
+  function inspectLinks(docPath: string, uid: string | null) {
+    const node = uid ? state.indexes[docPath]?.byId.get(uid) : null
+    return {
+      backlinks: node?.blockId ? backlinksForNode(state.backlinks, docPath, node.blockId)
+        : docPath ? backlinksForNote(state.backlinks, docPath) : [],
+      outgoing: node ? scanNodeLinks(node, linkResolver()) : [],
+      relations: node?.blockId ? relationsOf(state.meta.relations,
+        { kind: 'node', docPath, blockId: node.blockId }, endpointLookup) : [],
+    }
   }
 
   function syncLinkDerived(): void {
-    const docPath = state.activeDocPath
-    const node = state.activeNode
-    if (docPath && node?.blockId) {
-      state.activeBacklinks = backlinksForNode(state.backlinks, docPath, node.blockId)
-    } else if (docPath && state.activeDoc) {
-      state.activeBacklinks = backlinksForNote(state.backlinks, docPath)
-    } else {
-      state.activeBacklinks = []
-    }
-    state.activeOutgoingLinks = node ? scanNodeLinks(node, linkResolver()) : []
-    state.activeRelations = computeActiveRelations()
+    const links = inspectLinks(state.activeDocPath ?? '', state.activeUid)
+    state.activeBacklinks = links.backlinks
+    state.activeOutgoingLinks = links.outgoing
+    state.activeRelations = links.relations
   }
 
   /**
@@ -1467,13 +1482,11 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     for (const node of nodes) {
       if (!node.blockId) {
         node.tags = []
-        node.weight = null
         node.kind = null
         continue
       }
       const meta = state.meta.nodes[nodeMetaKey(docPath, node.blockId)]
       node.tags = meta?.tags ? [...meta.tags] : []
-      node.weight = meta?.weight ?? null
       node.kind = meta?.kind ?? null
     }
   }
@@ -1794,10 +1807,12 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       { lineStart: number; lineEnd: number; rawLines: string[]; blankBefore: number }
     >()
     if (typeof doc.titleLine === 'string' && doc.titleLine !== '') emitted.push(doc.titleLine)
+    let previous: LoreNode | undefined
     const walk = (node: LoreNode, nonHeadingAncestors: number): void => {
       const indentCols = nonHeadingAncestors * 2
       const source = node.source
-      const blanks = Math.max(0, Math.floor(source?.blankBefore ?? 0))
+      const blanks = Math.max(separateQuotes(previous, node) ? 1 : 0, Math.floor(source?.blankBefore ?? 0))
+      previous = node
       for (let b = 0; b < blanks; b++) emitted.push('')
       const contentStart = emitted.length
       const rawLines: string[] = []
@@ -2057,7 +2072,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     }
     if (previousActiveDoc !== activeDocPath) uiChanged = true
     syncActiveContext()
-    syncActiveUi()
+    syncActiveUi({ restoring: previousActiveDoc === activeDocPath })
     syncNavFold()
     syncFoldedMaps()
     syncSearch()
@@ -2270,6 +2285,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     if (state.ui.folded[norm]) delete state.ui.folded[norm]
     if (state.ui.positions[norm]) delete state.ui.positions[norm]
     if (state.ui.mapViews[norm]) delete state.ui.mapViews[norm]
+    if (state.ui.orbitViews) delete state.ui.orbitViews[norm]
     state.ui.navFold = state.ui.navFold.filter((key) => key !== norm && !key.startsWith(`${norm}#`))
     syncNavFold()
     if (state.ui.historyBack.some((loc) => loc.docPath === norm)) {
@@ -2415,6 +2431,10 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     if (ui.positions[oldNorm]) {
       ui.positions[newNorm] = ui.positions[oldNorm]
       delete ui.positions[oldNorm]
+    }
+    if (ui.orbitViews?.[oldNorm]) {
+      ui.orbitViews[newNorm] = ui.orbitViews[oldNorm]
+      delete ui.orbitViews[oldNorm]
     }
     if (ui.mapViews[oldNorm]) {
       ui.mapViews[newNorm] = ui.mapViews[oldNorm]
@@ -2567,7 +2587,6 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       rawLevel,
       images,
       tags: [],
-      weight: null,
       kind: null,
       source: newSource(),
     }
@@ -2776,7 +2795,6 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       rawLevel: null,
       images: extractImageRefs(afterMd),
       tags: [],
-      weight: null,
       kind: null,
       source: newSource(),
     }
@@ -2827,6 +2845,19 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     const snapshot = captureHistorySnapshot(docPath)
     checkpointDoc(docPath, snapshot, group)
     applyNormalizedContent(docPath, node, normalized)
+    afterDocMutation(docPath, {})
+    return true
+  }
+
+  function updateNodeAnnotationImpl(docPath: string, uid: string, value: string): boolean {
+    const node = state.indexes[docPath]?.byId.get(uid)
+    if (!node || node.blockType === 'image') return false
+    const annotation = value.trim() ? value.replace(/\r\n?/g, '\n') : ''
+    if (annotation === (node.annotation ?? '')) return true
+    checkpointDoc(docPath, captureHistorySnapshot(docPath), 'annotation:' + docPath + ':' + uid)
+    if (annotation) node.annotation = annotation
+    else delete node.annotation
+    node.source.dirty = true
     afterDocMutation(docPath, {})
     return true
   }
@@ -3075,6 +3106,27 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
 
   /* ---------------------------- 合并节点 ---------------------------- */
 
+  // 编辑操作需要逐处统计，含嵌入、自引用、同一行重复链接。普通反链索引会去重。
+  function blockLinks(markdown: string, from: string, path: string, ids: ReadonlySet<string>) {
+    if (!markdown.includes('#^') && !/#\s+\^/.test(markdown)) return []
+    const searchable = markdown.replace(/!(?=\[\[)/g, ' ')
+    return parseWikilinks(searchable).filter(link => link.blockId && ids.has(link.blockId) &&
+      resolveLinkpathSync(link.linkpath, from) === path)
+  }
+
+  function blockReferences(docPath: string, ids: ReadonlySet<string>) {
+    const found: Array<{ path: string; uid: string; line: number; raw: string }> = []
+    if (!ids.size) return found
+    for (const doc of state.docs) {
+      for (const node of doc.nodes) {
+        for (const link of blockLinks(node.markdown, doc.docPath, docPath, ids)) {
+          found.push({ path: doc.docPath, uid: node.uid, line: node.source.lineStart, raw: link.raw })
+        }
+      }
+    }
+    return found
+  }
+
   function isMergeForbidden(node: LoreNode): boolean {
     return node.blockType === 'heading' || node.blockType === 'image'
   }
@@ -3083,7 +3135,8 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     docPath: string,
     sourceUid: string,
     targetUid: string,
-    mergedMarkdown: string
+    mergedMarkdown: string,
+    migrateReferences = false
   ): boolean {
     const doc = state.docsByPath[docPath]
     if (!doc) return false
@@ -3107,11 +3160,30 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     const cTarget = candidate.find((item) => item.uid === targetUid)
     if (!cSource || !cTarget) return false
     applyNormalizedContent(docPath, cTarget, normalized)
+    if (source.annotation) cTarget.annotation = [target.annotation, source.annotation].filter(Boolean).join('\n')
 
-    // target 无块 ID 且 source 有块 ID → 同步生成（写回排队）
+    // 无冲突时沿用原 ID，跨笔记链接无需改动。两个不同 ID 仅在明确选择后改写本文链接。
     if (!cTarget.blockId && cSource.blockId) {
-      cTarget.blockId = createUniqueBlockId(docPath, candidate)
+      cTarget.blockId = cSource.blockId
       cTarget.source.dirty = true
+    } else if (cSource.blockId && cTarget.blockId && cSource.blockId !== cTarget.blockId) {
+      const ids = new Set([cSource.blockId])
+      const refs = blockReferences(docPath, ids)
+      if (refs.some(ref => ref.path !== docPath) || (refs.length && !migrateReferences)) return false
+      for (const item of candidate) {
+        if (item === cSource) continue
+        let md = item.markdown
+        for (const link of blockLinks(md, docPath, docPath, ids).reverse()) {
+          const caret = link.raw.indexOf('^', link.raw.indexOf('#'))
+          const idStart = link.start + link.raw.indexOf(cSource.blockId, caret + 1)
+          md = md.slice(0, idStart) + cTarget.blockId + md.slice(idStart + cSource.blockId.length)
+        }
+        if (md !== item.markdown) {
+          const content = normalizeNodeContentForUpdate(item.blockType, md, item.heading, item.rawLevel)
+          if (!content) return false
+          applyNormalizedContent(docPath, item, content)
+        }
+      }
     }
 
     const targetKey = cTarget.blockId ? nodeMetaKey(docPath, cTarget.blockId) : null
@@ -3125,15 +3197,12 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       const meta: LoreNodeMeta = {}
       const tags = sanitizeNodeTags([...(t.tags ?? cTarget.tags ?? []), ...(s.tags ?? cSource.tags ?? [])])
       if (tags.length > 0) meta.tags = tags
-      const weight = t.weight ?? s.weight ?? null
-      if (weight !== null) meta.weight = weight
       const kind = t.kind ?? s.kind ?? null
       if (kind !== null) meta.kind = kind
       const imageUi = { ...(s.imageUi ?? {}), ...(t.imageUi ?? {}) }
       if (Object.keys(imageUi).length > 0) meta.imageUi = imageUi
       mergedMeta = meta
       cTarget.tags = meta.tags ? [...meta.tags] : []
-      cTarget.weight = meta.weight ?? null
       cTarget.kind = meta.kind ?? null
     }
 
@@ -3146,15 +3215,11 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       )
     }
 
-    // source 的子节点上提为 target 的同级、紧随 target 之后
+    // 子节点留在原深度，接在合并目标原有子节点之后。
     const sourceChildren = sortedChildrenOf(candidate, sourceUid)
-    for (const child of sourceChildren) markSubtreeDirty(candidate, child.uid)
-    const list = sortedChildrenOf(candidate, cTarget.parentId ?? null).filter((item) => item.uid !== sourceUid)
-    const targetPos = list.findIndex((item) => item.uid === targetUid)
-    if (targetPos < 0) return false
-    list.splice(targetPos + 1, 0, ...sourceChildren)
-    list.forEach((item, index) => {
-      item.parentId = cTarget.parentId ?? null
+    const children = [...sortedChildrenOf(candidate, targetUid), ...sourceChildren]
+    children.forEach((item, index) => {
+      item.parentId = targetUid
       item.sortOrder = index * 1000
     })
     const sourcePos = candidate.findIndex((item) => item.uid === sourceUid)
@@ -3269,13 +3334,13 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
         depth: 0,
         blockType: node.blockType,
         markdown,
+        annotation: node.annotation,
         text: inlineMarkdownToText(markdown),
         html: renderInlineMarkdown(markdown, inlineOptionsFor(docPath)),
         heading: node.heading ?? 0,
         rawLevel: node.rawLevel ?? null,
         images: extractImageRefs(markdown),
         tags: [],
-        weight: null,
         kind: null,
         source: newSource(),
       }
@@ -3414,7 +3479,8 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     targetUid: string | null,
     position: PastePosition,
     text: string,
-    format: 'md' | 'txt'
+    format: 'md' | 'txt',
+    fillEmpty = false
   ): LoreNodeUid[] {
     const doc = state.docsByPath[docPath]
     if (!doc) return []
@@ -3432,6 +3498,27 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
         : [{ kind: 'target', targetUid, position }]
     const result = insertPreparedTrees(docPath, prepared, placements, true)
     if (!result) return []
+    // 普通多行粘贴复用当前空行，保持原有 uid、块 ID、标签、批注和子树，整体只记一次历史。
+    if (fillEmpty && targetUid && position === 'after') {
+      const row = result.candidate.find(n => n.uid === targetUid)
+      const first = result.candidate.find(n => n.uid === result.rootUids[0])
+      if (row && first && !row.markdown && (row.parentId === first.parentId || row.uid === first.parentId) &&
+          first.blockType === 'bullet') {
+        const content = normalizeNodeContentForUpdate(row.blockType, first.markdown, first.heading, row.rawLevel)
+        if (!content) return []
+        applyNormalizedContent(docPath, row, content)
+        if (first.annotation) row.annotation = [row.annotation, first.annotation].filter(Boolean).join('\n')
+        const retained = sortedChildrenOf(result.candidate, row.uid).filter(n => n !== first)
+        const added = sortedChildrenOf(result.candidate, first.uid)
+        const children = first.parentId === row.uid ? [...added, ...retained] : [...retained, ...added]
+        children.forEach((child, i) => { child.parentId = row.uid; child.sortOrder = i * 1000 })
+        result.candidate.splice(result.candidate.indexOf(first), 1)
+        result.rootUids[0] = row.uid
+        reindexAll(result.candidate)
+        assignDepths(result.candidate)
+        if (validateLoreTreeInvariants(result.candidate).length) return []
+      }
+    }
     const snapshot = captureHistorySnapshot(docPath)
     commitNodes(docPath, result.candidate, { group: null, snapshot })
     return result.rootUids
@@ -3475,7 +3562,6 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       if (node.blockId && existingBlockIds.has(node.blockId)) {
         node.blockId = null
         node.tags = []
-        node.weight = null
         node.kind = null
         node.source.dirty = true
       }
@@ -3495,12 +3581,10 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
         const meta = restoredMeta[nodeMetaKey(docPath, node.blockId)]
         if (meta) {
           node.tags = meta.tags ? [...meta.tags] : []
-          node.weight = meta.weight ?? null
           node.kind = meta.kind ?? null
         }
       } else {
         node.tags = []
-        node.weight = null
         node.kind = null
       }
     }
@@ -3572,7 +3656,6 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       const meta = restoredMeta[nodeMetaKey(docPath, node.blockId)]
       if (!meta) continue
       node.tags = meta.tags ? [...meta.tags] : []
-      node.weight = meta.weight ?? null
       node.kind = meta.kind ?? null
     }
     const additions = restoreRelationsForCut(docPath, payload, result.candidate)
@@ -3618,7 +3701,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     if (!doc) return []
     const raw = typeof text === 'string' ? text : ''
     const isMd = /(^|\n)[ \t]*([-*+]|#{1,6})\s/.test(raw)
-    return pasteImportedTextImpl(docPath, targetUid, position, raw, isMd ? 'md' : 'txt')
+    return pasteImportedTextImpl(docPath, targetUid, position, raw, isMd ? 'md' : 'txt', true)
   }
 
   function importMarkdownImpl(
@@ -3727,18 +3810,17 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     return id
   }
 
-  /* ---------------------------- 节点元数据（标签 / 权重 / 分类 / 图片 UI） ---------------------------- */
+  /* ---------------------------- 节点元数据（标签 / 分类 / 图片 UI） ---------------------------- */
 
   function writeNodeMeta(docPath: string, blockId: string, mutate: (meta: LoreNodeMeta) => void): void {
     const key = nodeMetaKey(docPath, blockId)
     const meta: LoreNodeMeta = clonePlain(state.meta.nodes[key] ?? {})
     mutate(meta)
     if (meta.tags && meta.tags.length === 0) delete meta.tags
-    if (meta.weight === null || meta.weight === undefined) delete meta.weight
     if (meta.kind === null || meta.kind === undefined) delete meta.kind
     if (meta.imageUi && Object.keys(meta.imageUi).length === 0) delete meta.imageUi
     const next: Record<string, LoreNodeMeta> = { ...state.meta.nodes }
-    if (meta.tags || meta.weight || meta.kind || meta.imageUi) next[key] = meta
+    if (meta.tags || meta.kind || meta.imageUi) next[key] = meta
     else delete next[key]
     state.meta.nodes = next
   }
@@ -3766,34 +3848,15 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       if (sanitized.length > 0) meta.tags = [...sanitized]
       else delete meta.tags
     })
-    node.tags = [...sanitized]
-    await persistData()
-    syncLinkDerived()
-    return true
-  }
-
-  async function setNodeWeightImpl(docPath: string, uid: string, weight: EntryWeight | null): Promise<boolean> {
-    if (readOnly) return false
-    if (!state.docsByPath[docPath]) return false
-    if (weight !== null && !isValidEntryWeight(weight)) return false
-    let node = getNode(docPath, uid)
-    if (!node) return false
-    if (weight !== null) {
-      const id = await ensureBlockIdImpl(docPath, uid)
-      if (!id) return false
-      node = getNode(docPath, uid)
-      if (!node) return false
+    // 标签和绑定一次写入，第一次分配块 ID 失败时不会留下空标签。
+    const additions: LoreMeta['tagMeta'] = Object.create(null)
+    for (const tag of [...node.tags, ...sanitized]) {
+      if (!Object.hasOwn(state.meta.tagMeta, tag)) additions[tag] ??= { createdAt: now() }
     }
-    if (!node.blockId) return weight === null && node.weight === null
-    if (node.weight === weight) return true
-    const blockId = node.blockId
-    const snapshot = captureHistorySnapshot(docPath)
-    checkpointDoc(docPath, snapshot, null)
-    writeNodeMeta(docPath, blockId, (meta) => {
-      if (weight === null) delete meta.weight
-      else meta.weight = weight
-    })
-    node.weight = weight
+    if (Object.keys(additions).length) state.meta.tagMeta = { ...state.meta.tagMeta, ...additions }
+    node.tags = [...sanitized]
+    syncSearch()
+    markDataDirty()
     await persistData()
     syncLinkDerived()
     return true
@@ -3886,37 +3949,13 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
 
   /* ---------------------------- 标签池（不可经文档 undo 撤销） ---------------------------- */
 
-  async function createTagImpl(name: string, weight?: EntryWeight): Promise<boolean> {
-    if (readOnly) return false
+  async function createTagImpl(name: string): Promise<boolean> {
     const clean = normalizeTagName(name)
-    if (!clean) return false
-    const validWeight = weight !== undefined && isValidEntryWeight(weight) ? weight : undefined
-    const existing = state.meta.tagMeta[clean]
-    if (existing !== undefined) {
-      if (validWeight !== undefined) {
-        const entry: LoreTagMetaEntry = { weight: validWeight, createdAt: tagMetaCreatedAt(existing) || now() }
-        state.meta.tagMeta = { ...state.meta.tagMeta, [clean]: entry }
-        await persistData()
-      }
-      return false
-    }
-    const entry: LoreTagMetaEntry = { weight: validWeight ?? 'standard', createdAt: now() }
-    state.meta.tagMeta = { ...state.meta.tagMeta, [clean]: entry }
+    if (readOnly || !clean || Object.hasOwn(state.meta.tagMeta, clean)) return false
+    state.meta.tagMeta = { ...state.meta.tagMeta, [clean]: { createdAt: now() } }
+    markDataDirty()
     await persistData()
     return true
-  }
-
-  async function setTagWeightImpl(name: string, weight: EntryWeight): Promise<void> {
-    if (readOnly) return
-    const clean = normalizeTagName(name)
-    if (!clean || !isValidEntryWeight(weight)) return
-    const existing = state.meta.tagMeta[clean]
-    const entry: LoreTagMetaEntry = {
-      weight,
-      createdAt: existing !== undefined ? tagMetaCreatedAt(existing) || now() : now(),
-    }
-    state.meta.tagMeta = { ...state.meta.tagMeta, [clean]: entry }
-    await persistData()
   }
 
   /* ---------------------------- 关联关系 ---------------------------- */
@@ -4100,12 +4139,6 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     const index = state.indexes[norm]
     if (index) return index.byId.get(uid) ?? null
     return state.docsByPath[norm]?.nodes.find((node) => node.uid === uid) ?? null
-  }
-
-  function effectiveWeightOfImpl(docPath: string, uid: string): EntryWeight {
-    const node = getNode(docPath, uid)
-    if (!node) return DEFAULT_ENTRY_WEIGHT
-    return resolveEntryWeight({ weight: node.weight, tags: node.tags }, state.meta.tagMeta)
   }
 
   async function insertLinkImpl(input: InsertLinkInput): Promise<boolean> {
@@ -4676,7 +4709,6 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
         rawLevel,
         images: extractImageRefs(markdown),
         tags: meta?.tags ? [...meta.tags] : [],
-        weight: meta?.weight ?? null,
         kind: meta?.kind ?? null,
         source: { lineStart: 0, lineEnd: 1, rawLines: [doc.titleLine], blankBefore: 0, dirty: false },
       }
@@ -4696,7 +4728,8 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       const roots = sortedChildrenOf(doc.nodes, null)
       const first = roots[0]
       if (!first) return false
-      if (first.blockType !== 'heading' || first.rawLevel !== 1 || first.blockId !== null) return false
+      if (first.blockType !== 'heading' || first.rawLevel !== 1 || first.blockId !== null ||
+          !first.markdown || first.annotation) return false
       if (first.blockId) {
         if (state.meta.nodes[nodeMetaKey(norm, first.blockId)]) return false
         if (
@@ -4971,7 +5004,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       state.ui.activeDocPath = next
       state.activeUid = next ? state.indexes[next]?.roots[0]?.uid ?? null : null
     }
-    if (location.view === 'write' || location.view === 'detail' || location.view === 'map') {
+    if (location.view === 'write' || location.view === 'map' || location.view === 'orbit') {
       state.view = location.view
       state.ui.view = location.view
     }
@@ -4992,6 +5025,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
   }
 
   function selectDocumentImpl(docPath: string | null, options?: LoreSelectDocumentOptions): void {
+    if (docPath !== state.activeDocPath && !canNavigate()) return
     if (docPath === null) {
       state.activeDocPath = null
       state.activeUid = null
@@ -5041,7 +5075,9 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     const norm = normalizeRelPath(docPath)
     const doc = state.docsByPath[norm]
     if (!doc) return
-    const before = locationFromCurrent()
+    const before = options?.recordHistory === false ? null : locationFromCurrent()
+    const switched = state.activeDocPath !== norm
+    if ((switched || uid !== state.activeUid || (options?.switchView && options.switchView !== state.view)) && !canNavigate()) return
     if (state.activeDocPath !== norm) {
       state.activeDocPath = norm
       state.ui.activeDocPath = norm
@@ -5052,17 +5088,21 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     let validUid: string | null = null
     if (uid !== null) validUid = index?.byId.has(uid) ? uid : null
     state.activeUid = validUid
-    if (options?.switchView && options.switchView !== state.view) {
+    if (
+      (options?.switchView === 'write' || options?.switchView === 'map' || options?.switchView === 'orbit') &&
+      options.switchView !== state.view
+    ) {
       state.view = options.switchView
       state.ui.view = options.switchView
     }
     syncActiveContext()
     syncActiveUi()
-    syncFoldedMaps()
-    syncHistoryFlags()
+    if (switched) {
+      syncFoldedMaps()
+      syncHistoryFlags()
+    }
     syncLinkDerived()
-    const after = locationFromCurrent()
-    if (options?.recordHistory !== false && !sameLocation(before, after)) {
+    if (before && !sameLocation(before, locationFromCurrent())) {
       pushNavHistory(state.ui.historyBack, before)
       state.ui.historyForward = []
     }
@@ -5072,13 +5112,12 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
 
   function openLocationImpl(location: LoreLocation, options?: LoreOpenLocationOptions): void {
     if (!location || typeof location !== 'object') return
+    if (!canNavigate()) return
     const before = locationFromCurrent()
     const docPath = location.docPath ? normalizeRelPath(location.docPath) : null
     if (docPath !== null && !state.docsByPath[docPath]) return
     const view: LoreViewMode =
-      location.view === 'write' || location.view === 'detail' || location.view === 'map'
-        ? location.view
-        : state.view
+      location.view === 'write' || location.view === 'map' || location.view === 'orbit' ? location.view : state.view
     if (docPath === null) {
       state.view = view
       state.ui.view = view
@@ -5114,6 +5153,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
   }
 
   function goBackImpl(): void {
+    if (!canNavigate()) return
     const previous = state.ui.historyBack.pop()
     if (!previous) return
     const current = locationFromCurrent()
@@ -5122,6 +5162,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
   }
 
   function goForwardImpl(): void {
+    if (!canNavigate()) return
     const next = state.ui.historyForward.pop()
     if (!next) return
     const current = locationFromCurrent()
@@ -5130,8 +5171,9 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
   }
 
   function setViewImpl(view: LoreViewMode): void {
-    if (view !== 'write' && view !== 'detail' && view !== 'map') return
+    if (view !== 'write' && view !== 'map' && view !== 'orbit') return
     if (state.view === view && state.ui.view === view) return
+    if (!canNavigate()) return
     const current = locationFromCurrent()
     pushNavHistory(state.ui.historyBack, current)
     state.ui.historyForward = []
@@ -5165,7 +5207,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     if (!targetDoc) return
     const index = state.indexes[targetDoc]
     if (!index || !state.docsByPath[targetDoc]) return
-    const keyToUid = uiKeyToUidMap(index)
+    const keyToUid = uiKeys(index).uid
     const prefix = `${targetDoc}#`
     const currentFoldIds: string[] = []
     for (const key of state.ui.navFold) {
@@ -5184,8 +5226,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       currentFoldIds,
       { pinOpenIds: [] }
     )
-    const keyByUid = new Map<string, string>()
-    for (const row of flattenAllRows(index)) keyByUid.set(row.node.uid, nodeUiKey(row.node, row.pathIndex))
+    const keyByUid = uiKeys(index).key
     const next = state.ui.navFold.filter((key) => !key.startsWith(prefix))
     for (const uid of result) {
       const key = keyByUid.get(uid)
@@ -5221,8 +5262,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     } else if (pos >= 0) {
       list.splice(pos, 1)
     }
-    if (list.length === 0) delete state.ui.folded[norm]
-    else state.ui.folded[norm] = list
+    state.ui.folded[norm] = list
     syncFoldedMaps()
     markDataDirty()
   }
@@ -5244,18 +5284,20 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     }
   }
 
-  function setFoldedUidsToUiKeys(norm: string, uids: Iterable<string>): void {
+  function foldKeys(norm: string, uids: Iterable<string>): string[] {
     const index = state.indexes[norm]
-    if (!index) return
-    const keyByUid = new Map<string, string>()
-    for (const row of flattenAllRows(index)) keyByUid.set(row.node.uid, nodeUiKey(row.node, row.pathIndex))
+    if (!index) return []
+    const keyByUid = uiKeys(index).key
     const keys: string[] = []
     for (const uid of uids) {
       const key = keyByUid.get(uid)
       if (key) keys.push(key)
     }
-    if (keys.length === 0) delete state.ui.folded[norm]
-    else state.ui.folded[norm] = [...new Set(keys)]
+    return [...new Set(keys)]
+  }
+
+  function setFoldedUidsToUiKeys(norm: string, uids: Iterable<string>): void {
+    state.ui.folded[norm] = foldKeys(norm, uids)
     syncFoldedMaps()
     markDataDirty()
   }
@@ -5270,7 +5312,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
   function unfoldAllImpl(docPath: string): void {
     const norm = normalizeRelPath(docPath)
     if (!state.docsByPath[norm]) return
-    if (state.ui.folded[norm]) delete state.ui.folded[norm]
+    state.ui.folded[norm] = []
     syncFoldedMaps()
     markDataDirty()
   }
@@ -5383,6 +5425,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     ]
 
     hydrateNodesMeta(docPath, restored)
+    if (state.activeDocPath === docPath) state.historyTick++
     state.indexes[docPath] = indexLoreTree(restored)
     ensureUidSeqAtLeast(docPath, restored)
     refreshDocStats(docPath)
@@ -5428,6 +5471,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       syncHistoryFlags()
       return false
     }
+    revisions.set(history, ++historySequence)
     if (!applyHistorySnapshot(targetDoc, snapshot)) {
       history.future.pop()
       history.past.push(current)
@@ -5453,6 +5497,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       syncHistoryFlags()
       return false
     }
+    revisions.set(history, ++historySequence)
     if (!applyHistorySnapshot(targetDoc, snapshot)) {
       history.past.pop()
       history.future.push(current)
@@ -5668,21 +5713,20 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
 
   /* ---------------------------- UI 列宽 / 视图记忆 ---------------------------- */
 
-  function setPaneWidthImpl(pane: 'nav' | 'list' | 'detail', width: number): void {
-    if (pane !== 'nav' && pane !== 'list' && pane !== 'detail') return
+  function setPaneWidthImpl(pane: 'nav' | 'detail', width: number): void {
+    if (pane !== 'nav' && pane !== 'detail') return
     state.ui.widths = { ...state.ui.widths, [pane]: clampWidth(pane, width) }
     markDataDirty()
   }
 
-  function resetPaneWidthImpl(pane: 'nav' | 'list' | 'detail'): void {
-    if (pane !== 'nav' && pane !== 'list' && pane !== 'detail') return
+  function resetPaneWidthImpl(pane: 'nav' | 'detail'): void {
+    if (pane !== 'nav' && pane !== 'detail') return
     state.ui.widths = { ...state.ui.widths, [pane]: resetWidth(pane) }
     markDataDirty()
   }
 
-  function setPaneClosedImpl(pane: 'nav' | 'list' | 'detail', closed: boolean): void {
+  function setPaneClosedImpl(pane: 'nav' | 'detail', closed: boolean): void {
     if (pane === 'nav') state.ui.navClosed = !!closed
-    else if (pane === 'list') state.ui.listClosed = !!closed
     else if (pane === 'detail') state.ui.detailClosed = !!closed
     else return
     markDataDirty()
@@ -5707,6 +5751,13 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     const next: LoreScrollPosition = { ...prev }
     if (typeof position.scrollTop === 'number' && Number.isFinite(position.scrollTop)) {
       next.scrollTop = Math.max(0, position.scrollTop)
+      if (position.rowKey && position.rowOffset != null && Number.isFinite(position.rowOffset)) {
+        next.rowKey = position.rowKey
+        next.rowOffset = Math.max(0, position.rowOffset)
+      } else {
+        delete next.rowKey
+        delete next.rowOffset
+      }
     }
     if (typeof position.scrollLeft === 'number' && Number.isFinite(position.scrollLeft)) {
       next.scrollLeft = position.scrollLeft
@@ -5795,6 +5846,9 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       y: menu.y,
       target: {
         anchor: menu.target.anchor,
+        ...(menu.target.viewId != null && { viewId: menu.target.viewId }),
+        ...(menu.target.link && { link: { ...menu.target.link } }),
+        ...(menu.target.navFolded != null && { navFolded: menu.target.navFolded }),
         docPath: menu.target.docPath,
         nodeUid: menu.target.nodeUid ?? null,
         selectedUids: Array.isArray(menu.target.selectedUids) ? [...menu.target.selectedUids] : [],
@@ -5867,6 +5921,10 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
 
   const store: LoreStore = {
     state,
+    beforeNavigate(guard) {
+      navigationGuards.add(guard)
+      return () => { navigationGuards.delete(guard) }
+    },
 
     load: () => loadImpl(),
     reload: (reloadOptions?: LoreReloadOptions) => reloadImpl(reloadOptions),
@@ -5903,7 +5961,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       createDocumentImpl(title, createOptions),
     setDocumentTitleMode: (docPath: string, mode: LoreTitleMode) => setDocumentTitleModeImpl(docPath, mode),
     getNode: (docPath: string, uid: LoreNodeUid) => getNode(docPath, uid),
-    effectiveWeightOf: (docPath: string, uid: LoreNodeUid) => effectiveWeightOfImpl(docPath, uid),
+    blockReferences,
     resolvePeek: (target: PeekTarget) => resolvePeekImpl(target),
     searchLinkTargets: (query: string, searchOptions?: { limit?: number }) =>
       searchLinkTargetsImpl(query, searchOptions),
@@ -5947,6 +6005,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
       markdown: string,
       updateOptions?: { group?: string | null }
     ) => updateNodeMarkdownImpl(docPath, uid, markdown, updateOptions),
+    updateNodeAnnotation: updateNodeAnnotationImpl,
     setHeading: (docPath: string, uid: LoreNodeUid, heading: LoreHeadingLevel) =>
       setHeadingImpl(docPath, uid, heading),
     indentNode: (docPath: string, uid: LoreNodeUid) => indentNodeImpl(docPath, uid),
@@ -5963,8 +6022,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     deleteNode: (docPath: string, uid: LoreNodeUid) => deleteNodeImpl(docPath, uid),
     mergeNodeWithPrevious: (docPath: string, uid: LoreNodeUid, mergedMarkdown?: string) =>
       mergeNodeWithPreviousImpl(docPath, uid, mergedMarkdown),
-    mergeNodes: (docPath: string, sourceUid: LoreNodeUid, targetUid: LoreNodeUid, mergedMarkdown: string) =>
-      mergeNodesImpl(docPath, sourceUid, targetUid, mergedMarkdown),
+    mergeNodes: mergeNodesImpl,
     copySubtree: (docPath: string, uid: LoreNodeUid) => copySubtreeImpl(docPath, uid),
     cutSubtree: (docPath: string, uid: LoreNodeUid) => cutSubtreeImpl(docPath, uid),
     pasteClipboard: (docPath: string, targetUid: LoreNodeUid | null, position: PastePosition) =>
@@ -5976,14 +6034,11 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     ensureBlockId: (docPath: string, uid: LoreNodeUid) => ensureBlockIdImpl(docPath, uid),
     setNodeTags: (docPath: string, uid: LoreNodeUid, tags: readonly string[]) =>
       setNodeTagsImpl(docPath, uid, tags),
-    setNodeWeight: (docPath: string, uid: LoreNodeUid, weight: EntryWeight | null) =>
-      setNodeWeightImpl(docPath, uid, weight),
     setNodeKind: (docPath: string, uid: LoreNodeUid, kind: LoreKindId | null) =>
       setNodeKindImpl(docPath, uid, kind),
     setNodeImageUi: (docPath: string, uid: LoreNodeUid, imageKey: string, ui: LoreImageUi | null) =>
       setNodeImageUiImpl(docPath, uid, imageKey, ui),
-    createTag: (name: string, weight?: EntryWeight) => createTagImpl(name, weight),
-    setTagWeight: (name: string, weight: EntryWeight) => setTagWeightImpl(name, weight),
+    createTag: createTagImpl,
 
     addRelation: (input: AddRelationInput) => addRelationImpl(input),
     removeRelation: (id: string) => removeRelationImpl(id),
@@ -5993,6 +6048,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     insertLink: (input: InsertLinkInput) => insertLinkImpl(input),
     createLinkedNode: (input: CreateLinkedNodeInput) => createLinkedNodeImpl(input),
     // 公共「刷新链接」动作：强制重新解析外部链接与笔记存在性（不沿用可能已过期的缓存）
+    inspectLinks,
     refreshLinks: () => refreshLinksSync(true),
     resolveEmbed: (target: string, docPath: string) =>
       embedCache.get(`${normalizeRelPath(docPath)}|${target}`) ?? null,
@@ -6007,16 +6063,26 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore {
     importImage: (docPath: string, uid: LoreNodeUid, input: ImageImportInput) =>
       importImageImpl(docPath, uid, input),
 
+    menuHistory,
     undo: (docPath?: string) => undoImpl(docPath),
     redo: (docPath?: string) => redoImpl(docPath),
 
-    setPaneWidth: (pane: 'nav' | 'list' | 'detail', width: number) => setPaneWidthImpl(pane, width),
-    resetPaneWidth: (pane: 'nav' | 'list' | 'detail') => resetPaneWidthImpl(pane),
-    setPaneClosed: (pane: 'nav' | 'list' | 'detail', closed: boolean) => setPaneClosedImpl(pane, closed),
+    setPaneWidth: (pane: 'nav' | 'detail', width: number) => setPaneWidthImpl(pane, width),
+    resetPaneWidth: (pane: 'nav' | 'detail') => resetPaneWidthImpl(pane),
+    setPaneClosed: (pane: 'nav' | 'detail', closed: boolean) => setPaneClosedImpl(pane, closed),
     setTreeDirection: (direction: LoreTreeDirection) => setTreeDirectionImpl(direction),
     setTreeEdgeStyle: (style: LoreTreeEdgeStyle) => setTreeEdgeStyleImpl(style),
     setScrollPosition: (docPath: string, position: LoreScrollPosition) =>
       setScrollPositionImpl(docPath, position),
+    setOrbitView: (docPath, view) => {
+      const path = normalizeRelPath(docPath)
+      if (disposed || !state.docsByPath[path]) return
+      const snapshot = sanitizeOrbitState(view)
+      if (!snapshot) return
+      state.ui.orbitViews ??= {}
+      state.ui.orbitViews[path] = snapshot
+      markDataDirty()
+    },
     setMapViewport: (docPath: string, viewport: Partial<LoreMapViewport>) =>
       setMapViewportImpl(docPath, viewport),
     setLinksOpen: (open: boolean) => setLinksOpenImpl(open),

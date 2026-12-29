@@ -12,6 +12,11 @@
 import { inject, type App, type InjectionKey } from 'vue'
 import type { LoreStore } from '../core/contracts'
 
+/** 键盘与右键菜单共用当前工作台的删除确认和撤销入口。 */
+export const DELETE_EMPTY_ROW: InjectionKey<(path: string, uid: string) => void> = Symbol('delete-empty-row')
+export const MERGE_ROW: InjectionKey<(path: string, uid: string, offset: number) => void> = Symbol('merge-row')
+export const PASTE_LINES: InjectionKey<(path: string, uid: string, text: string, field: HTMLElement) => void> = Symbol('paste-lines')
+
 /** 共享注入键（`LoreStore` 单例）。 */
 export const LORE_STORE_KEY: InjectionKey<LoreStore> = Symbol.for(
   'reverie-lore.store'

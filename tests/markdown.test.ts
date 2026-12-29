@@ -501,7 +501,7 @@ describe('真实笔记回归：浮世地域集.md', () => {
     const tags = ['能力', '体系']
     const meta: LoreMeta = {
       nodes: {
-        '设定/浮世地域集.md#lingneng': { tags, weight: 'key', kind: 'power', heading: 2 },
+        '设定/浮世地域集.md#lingneng': { tags, kind: 'power', heading: 2 },
       },
       tagMeta: {},
       relations: [],
@@ -510,14 +510,13 @@ describe('真实笔记回归：浮世地域集.md', () => {
     const n628 = nodeAtLine(hydrated, 628)
     expect(n628.tags).toEqual(['能力', '体系'])
     expect(n628.tags).not.toBe(tags)
-    expect(n628.weight).toBe('key')
+    expect(n628).not.toHaveProperty('weight')
     expect(n628.kind).toBe('power')
     expect(n628.heading).toBe(0)
     // 原 meta 不被修改
     expect(meta.nodes['设定/浮世地域集.md#lingneng'].tags).toEqual(['能力', '体系'])
     // 其它节点不水合
     expect(nodeAtLine(hydrated, 4).tags).toEqual([])
-    expect(nodeAtLine(hydrated, 4).weight).toBeNull()
   })
 
   it('不安全外链（http://file/... 439 行）不产生 <a>/href', () => {
@@ -819,7 +818,8 @@ describe('标题模式与边界解析', () => {
     for (const node of parsed.nodes) expect(validateLoreNodeContent(node)).toEqual([])
     // 空 `>` 行按契约跳过并中断合并（不进入 rawLines，故该行不参与字节级往返）
     const serialized = serializeLoreDocument(makeDoc(text, parsed, '', 'x'))
-    expect(serialized).toBe('> 第一行\n> 第二行 ^rl-q11111\n> 新引用\n    > 缩进引用')
+    expect(serialized).toBe('> 第一行\n> 第二行 ^rl-q11111\n\n> 新引用\n    > 缩进引用')
+    expect(parseLoreMarkdown(serialized).nodes.map(n => n.markdown)).toEqual(parsed.nodes.map(n => n.markdown))
     expect(serializeLoreNodeLine(parsed.nodes[0], 2)).toBe('  > 第一行\n  > 第二行 ^rl-q11111')
     // 无空 `>` 行时字节级往返
     const clean = ['> 第一行', '> 第二行 ^rl-q11111', '> 新引用', '    > 缩进引用'].join('\n')
@@ -1213,8 +1213,9 @@ describe('validateLoreNodeContent（I6a–I6g）', () => {
     expect(codes({ blockType: 'bullet', markdown: '#无空格', heading: 0 })).not.toContain('bullet-heading')
   })
 
-  it('text-line：禁止空、未 trim、行首标题/列表/引用/图片语法与非零 heading', () => {
-    for (const md of ['', ' x', 'x ', '# x', '## x', '- x', '* x', '+ x', '-', '> x', '![a](b)', '![[a.png]]']) {
+  it('text-line：允许清空，禁止未 trim、行首标题/列表/引用/图片语法与非零 heading', () => {
+    expect(codes({ blockType: 'text', markdown: '' })).toEqual([])
+    for (const md of [' ', ' x', 'x ', '# x', '## x', '- x', '* x', '+ x', '-', '> x', '![a](b)', '![[a.png]]']) {
       expect(codes({ blockType: 'text', markdown: md }), JSON.stringify(md)).toContain('text-line')
     }
     expect(codes({ blockType: 'text', markdown: '正常文本', heading: 1 })).toContain('text-line')
@@ -1224,12 +1225,12 @@ describe('validateLoreNodeContent（I6a–I6g）', () => {
   })
 
   it('quote-empty / heading-content / heading-level', () => {
-    expect(codes({ blockType: 'quote', markdown: '' })).toContain('quote-empty')
+    expect(codes({ blockType: 'quote', markdown: '' })).toEqual([])
     expect(codes({ blockType: 'quote', markdown: 'a\n\nb' })).toContain('quote-empty')
     expect(codes({ blockType: 'quote', markdown: ' a\nb' })).toContain('quote-empty')
     expect(codes({ blockType: 'quote', markdown: 'a\n ' })).toContain('quote-empty')
 
-    expect(codes({ blockType: 'heading', markdown: '', heading: 1, rawLevel: 1 })).toContain('heading-content')
+    expect(codes({ blockType: 'heading', markdown: '', heading: 1, rawLevel: 1 })).toEqual([])
     expect(codes({ blockType: 'heading', markdown: ' x', heading: 1, rawLevel: 1 })).toContain('heading-content')
     expect(codes({ blockType: 'heading', markdown: 'x', heading: 1, rawLevel: 0 })).toContain('heading-level')
     expect(codes({ blockType: 'heading', markdown: 'x', heading: 1, rawLevel: 7 })).toContain('heading-level')

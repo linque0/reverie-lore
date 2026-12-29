@@ -32,7 +32,7 @@ describe('manifest.json 与 package.json 发布契约', () => {
   it('manifest 字段符合插件发布约定', () => {
     expect(manifest.id).toBe('reverie-lore')
     expect(manifest.name).toBe('空想书典 · 设定')
-    expect(manifest.version).toBe('1.0.0')
+    expect(manifest.version).toBe('1.4.2')
     expect(manifest.minAppVersion).toBe('1.6.0')
     expect(manifest.author).toBe('linque')
     expect(manifest.isDesktopOnly).toBe(false)

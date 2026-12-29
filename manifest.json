@@ -1,9 +1,9 @@
 {
   "id": "reverie-lore",
   "name": "空想书典 · 设定",
-  "version": "1.0.0",
+  "version": "1.4.2",
   "minAppVersion": "1.6.0",
-  "description": "在 Obsidian 中复现空想书典设定工作台：节点大纲、阅读视图、层级导图、标签权重、关联关系与双链引用。",
+  "description": "在 Obsidian 中复现空想书典设定工作台：节点大纲、层级导图、琉璃三维关系图谱、标签管理、关联关系与双链引用。",
   "author": "linque",
   "isDesktopOnly": false
 }

@@ -272,7 +272,7 @@
   isolation: isolate;
 }
 
-/* ---- 三 / 四栏矩阵（子栏宽度由 LoreShell 内联 --rl-nav-w / --rl-list-w / --rl-detail-w 控制） ---- */
+/* ---- 两栏矩阵（子栏宽度由 LoreShell 内联 --rl-nav-w / --rl-detail-w 控制） ---- */
 
 :is(.rl-root, .rl-portal) :where(.rl-body) {
   position: relative;
@@ -311,7 +311,7 @@
   min-height: 0;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-nav, .rl-list, .rl-detail) {
+:is(.rl-root, .rl-portal) :where(.rl-nav, .rl-detail) {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -319,7 +319,7 @@
   overflow: hidden;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-nav, .rl-list) {
+:is(.rl-root, .rl-portal) :where(.rl-nav) {
   background: var(--rl-bg-secondary);
 }
 
@@ -333,15 +333,10 @@
   background: var(--rl-bg);
 }
 
-/* 仅作为 .rl-body 直接子列的侧栏才吃列宽变量；DetailView 根节点同样叫 .rl-detail，不能误伤 */
+/* 仅作为 .rl-body 直接子列的侧栏才吃列宽变量 */
 :is(.rl-root, .rl-portal) :where(.rl-body) > :where(.rl-nav) {
   flex: 0 0 var(--rl-nav-w, 220px);
   width: var(--rl-nav-w, 220px);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-body) > :where(.rl-list) {
-  flex: 0 0 var(--rl-list-w, 300px);
-  width: var(--rl-list-w, 300px);
 }
 
 :is(.rl-root, .rl-portal) :where(.rl-body) > :where(.rl-detail) {
@@ -349,12 +344,12 @@
   width: var(--rl-detail-w, 348px);
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-body) > :where(.rl-nav.is-collapsed, .rl-list.is-collapsed, .rl-detail.is-collapsed) {
+:is(.rl-root, .rl-portal) :where(.rl-body) > :where(.rl-nav.is-collapsed, .rl-detail.is-collapsed) {
   flex: 0 0 var(--rl-rail-w, 40px);
   width: var(--rl-rail-w, 40px);
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-nav, .rl-list, .rl-detail) > :where(*) {
+:is(.rl-root, .rl-portal) :where(.rl-nav, .rl-detail) > :where(*) {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
@@ -394,26 +389,12 @@
   white-space: nowrap;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-narrow-rail) {
-  flex: 0 0 var(--rl-rail-w, 40px);
-  width: var(--rl-rail-w, 40px);
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border-right: 1px solid var(--rl-border);
-  background: var(--rl-bg-secondary);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-rail--narrow) {
-  letter-spacing: 0.22em;
-}
-
-/* ---- 列分隔条：16px 拖拽热区 + 1px 视觉细线 ---- */
+/* ---- 列分隔条：分隔线宽度与列宽预算同步 ---- */
 
 :is(.rl-root, .rl-portal) :where(.rl-divider) {
   position: relative;
-  flex: 0 0 16px;
-  width: 16px;
+  flex: 0 0 var(--rl-divider-w, 1px);
+  width: var(--rl-divider-w, 1px);
   min-height: 0;
   background: transparent;
   cursor: col-resize;
@@ -510,375 +491,6 @@
   letter-spacing: 0.04em;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-header__title) {
-  margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--rl-text);
-  font-size: clamp(17px, 1.6vw, 21px);
-  font-weight: 600;
-  line-height: 1.35;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__meta) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px 6px;
-  min-width: 0;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-2xs);
-  line-height: var(--rl-lh);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__badge) {
-  padding: 1px 6px;
-  border-radius: var(--rl-radius-s);
-  color: var(--rl-text-muted);
-  background: var(--rl-bg-hover);
-  font-family: var(--rl-font-mono);
-  font-size: 0.75rem;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__meta-sep) {
-  color: var(--rl-text-faint);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__meta-item--muted) {
-  color: var(--rl-text-muted);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__main) {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__crumbs) {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-history) {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  margin-right: 2px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__crumbs-track) {
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  font-size: var(--rl-fs-2xs);
-  line-height: 1.6;
-  scrollbar-width: none;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__crumbs-track)::-webkit-scrollbar {
-  display: none;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__crumb) {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 170px;
-  padding: 2px 5px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  font-size: var(--rl-fs-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(button.rl-header__crumb:hover) {
-  background: var(--rl-bg-hover);
-  color: var(--rl-text);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__crumb.is-current) {
-  color: var(--rl-text);
-  font-weight: 500;
-  cursor: default;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__crumb--root) {
-  color: var(--rl-text-muted);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__crumb-sep) {
-  flex: none;
-  color: var(--rl-text-faint);
-  font-size: 10px;
-  opacity: 0.7;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__title-row) {
-  display: flex;
-  align-items: center;
-  gap: var(--rl-space-2);
-  min-width: 0;
-  margin-top: 2px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__meta-item) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__tags) {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__tag) {
-  height: 18px;
-  font-size: 10px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__links-toggle.is-active) {
-  color: var(--rl-accent);
-  background: var(--rl-accent-soft);
-  border-color: var(--rl-accent-line);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__actions) {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__icon-btn) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--rl-radius-pill);
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  cursor: pointer;
-  transition: background-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__icon-btn:hover:not(:disabled)) {
-  background: var(--rl-bg-hover);
-  color: var(--rl-text);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__icon-btn.is-active) {
-  color: var(--rl-accent);
-  background: var(--rl-accent-soft);
-  border-color: var(--rl-accent-line);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__icon-btn:disabled) {
-  opacity: 0.32;
-  cursor: default;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__switch) {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  padding: 2px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-pill);
-  background: var(--rl-paper-raised);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__switch-btn) {
-  padding: 3px 10px;
-  border: 0;
-  border-radius: var(--rl-radius-pill);
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  font-size: var(--rl-fs-xs);
-  line-height: 1.5;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__switch-btn:hover) {
-  color: var(--rl-text);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__switch-btn.is-active) {
-  color: var(--rl-on-accent);
-  background: var(--rl-accent);
-  font-weight: 600;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__btn) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 28px;
-  padding: 4px 11px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-pill);
-  background: var(--rl-bg);
-  color: var(--rl-text);
-  font: inherit;
-  font-size: var(--rl-fs-xs);
-  line-height: 1.5;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__btn:hover:not(:disabled)) {
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__btn:disabled) {
-  opacity: 0.55;
-  cursor: default;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__btn--primary) {
-  border-color: transparent;
-  background: var(--rl-accent);
-  color: var(--rl-on-accent);
-  font-weight: 600;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__btn--primary:hover:not(:disabled)) {
-  background: var(--rl-accent-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__btn--doc.is-active) {
-  border-color: var(--rl-accent-line);
-  color: var(--rl-accent);
-  background: var(--rl-accent-wash);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__popover-scrim) {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: default;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__popover) {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 16px;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  gap: var(--rl-space-2);
-  width: min(320px, calc(100vw - 32px));
-  padding: var(--rl-space-3);
-  border: 1px solid var(--rl-border-strong);
-  border-radius: var(--rl-radius-m);
-  background: var(--rl-bg);
-  box-shadow: var(--rl-shadow-l);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__popover-label) {
-  color: var(--rl-text);
-  font-size: var(--rl-fs-xs);
-  font-weight: 600;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__popover-desc) {
-  margin: 0;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-2xs);
-  line-height: var(--rl-lh);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__popover-input) {
-  width: 100%;
-  padding: 6px 9px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-s);
-  background: var(--rl-bg-secondary);
-  color: var(--rl-text);
-  font: inherit;
-  font-size: var(--rl-fs-xs);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__popover-input:focus) {
-  outline: none;
-  border-color: var(--rl-accent);
-  box-shadow: var(--rl-focus-ring);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__popover-error) {
-  margin: 0;
-  color: var(--rl-danger);
-  font-size: var(--rl-fs-2xs);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__popover-actions) {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--rl-space-2);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__flash) {
-  position: absolute;
-  left: 50%;
-  bottom: -30px;
-  z-index: 3;
-  transform: translateX(-50%);
-  padding: 3px 10px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-pill);
-  background: var(--rl-bg);
-  color: var(--rl-text);
-  box-shadow: var(--rl-shadow);
-  font-size: var(--rl-fs-2xs);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__status) {
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-2xs);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-header__status.is-error) {
-  color: var(--rl-danger);
-}
-
 /* ---- 状态横幅（冲突 / 写回失败 / 解析告警） ---- */
 
 :is(.rl-root, .rl-portal) :where(.rl-banners) {
@@ -964,69 +576,6 @@
   line-height: 1.7;
 }
 
-/* ---- 底部快捷键提示 ---- */
-
-:is(.rl-root, .rl-portal) :where(.rl-foot) {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 5px 14px;
-  border-top: 1px solid var(--rl-border);
-  background: var(--rl-bg-secondary);
-  color: var(--rl-text-faint);
-  font-size: 10.5px;
-  line-height: 1.6;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-foot__brand) {
-  flex: none;
-  color: var(--rl-text-muted);
-  font-weight: 600;
-  letter-spacing: 0.05em;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-foot__hints) {
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-foot__hint) {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 3px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-foot__kbd) {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 4px;
-  border: 1px solid var(--rl-border);
-  border-bottom-width: 2px;
-  border-radius: var(--rl-radius-s);
-  background: var(--rl-bg);
-  color: var(--rl-text-muted);
-  font-family: var(--rl-font-mono);
-  font-size: 9.5px;
-  line-height: 1.55;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-foot__warn) {
-  flex: none;
-  padding: 0 7px;
-  border-radius: var(--rl-radius-pill);
-  background: var(--rl-accent-soft);
-  color: var(--rl-text-muted);
-  font-size: 10px;
-}
-
 /* ---- 窄档抽屉 + 遮罩 ---- */
 
 :is(.rl-root, .rl-portal) :where(.rl-drawer-host) {
@@ -1051,8 +600,8 @@
   box-shadow: var(--rl-shadow-l);
 }
 
-/* 目录抽屉 / 同级条目抽屉：共用 .rl-drawer 表面，仅保留语义修饰类 */
-:is(.rl-root, .rl-portal) :where(.rl-drawer--nav, .rl-drawer--list) {
+/* 目录抽屉：复用 .rl-drawer 表面，仅保留语义修饰类 */
+:is(.rl-root, .rl-portal) :where(.rl-drawer--nav) {
   border-right: 1px solid var(--rl-border-strong);
 }
 
@@ -1133,30 +682,6 @@
 
 :is(.rl-root, .rl-portal) :where(.rl-drawer-enter-from, .rl-drawer-leave-to) :where(.rl-drawer) {
   transform: translateX(-18px);
-}
-
-/* ---- 链接与引用覆盖态（窄档 / 非编写视图中等宽度） ---- */
-
-:is(.rl-root, .rl-portal) :where(.rl-refs-host.is-overlay) {
-  position: absolute;
-  top: var(--rl-space-2);
-  right: var(--rl-space-2);
-  bottom: var(--rl-rail-w, 40px);
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  width: min(340px, calc(100% - 16px));
-  overflow: hidden;
-  border: 1px solid var(--rl-border-strong);
-  border-radius: var(--rl-radius-l);
-  background: var(--rl-bg);
-  box-shadow: var(--rl-shadow-l);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-refs-host.is-overlay) > :where(*) {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
 }
 
 /* ==========================================================================
@@ -1433,35 +958,6 @@
 :is(.rl-root, .rl-portal) :where(.rl-nav-pane__more-btn:hover) {
   color: var(--rl-text);
   background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-pane__foot) {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--rl-space-2);
-  padding: 7px 12px;
-  border-top: 1px solid var(--rl-border);
-  background: var(--rl-bg-secondary);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-pane__foot-stat) {
-  color: var(--rl-text-faint);
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-pane__foot-btn) {
-  padding: 2px 8px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-pill);
-  background: var(--rl-bg);
-  color: var(--rl-text);
-  font: inherit;
-  font-size: 10.5px;
-  white-space: nowrap;
-  cursor: pointer;
 }
 
 :is(.rl-root, .rl-portal) :where(.rl-nav-pane__foot-btn:hover:not(:disabled)) {
@@ -1835,35 +1331,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-nav-weight) {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  margin-left: 1px;
-  opacity: 0.88;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-weight.is-core) {
-  color: var(--lw-cyan);
-  opacity: 1;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-weight.is-key) {
-  color: var(--lw-cyan-soft);
-  opacity: 0.95;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-weight.is-accent) {
-  color: var(--lw-moon);
-  opacity: 0.72;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-weight.is-trivial) {
-  color: var(--lw-violet);
-  opacity: 0.58;
-}
-
 :is(.rl-root, .rl-portal) :where(.rl-nav-group) {
   position: relative;
 }
@@ -2019,65 +1486,6 @@
   padding: 10px;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-nav-menu__body) {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 4px;
-  color: var(--rl-text);
-  background: var(--rl-bg);
-  font-family: var(--rl-font-ui);
-  font-size: var(--rl-fs-xs);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-menu__title) {
-  padding: 4px 8px 6px;
-  overflow: hidden;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-2xs);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-menu__item) {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 28px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--rl-radius-s);
-  background: transparent;
-  color: var(--rl-text);
-  font: inherit;
-  font-size: var(--rl-fs-xs);
-  text-align: left;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-menu__item:hover:not(:disabled)) {
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-menu__item:disabled) {
-  opacity: 0.45;
-  cursor: default;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-menu__note) {
-  padding: 4px 8px;
-  color: var(--rl-text-faint);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-nav-menu__sep) {
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--rl-border);
-}
-
 /* ==========================================================================
  * 5. 节点大纲（WriteView / WriteRow / InlineRichText）
  * ========================================================================== */
@@ -2159,28 +1567,6 @@
   background: var(--rl-bg-hover);
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-write__more) {
-  display: flex;
-  justify-content: center;
-  padding: 8px 10px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-write__more-btn) {
-  padding: 4px 12px;
-  border: 1px dashed var(--rl-border-strong);
-  border-radius: var(--rl-radius-pill);
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  font-size: 0.76rem;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-write__more-btn:hover) {
-  color: var(--rl-text);
-  background: var(--rl-bg-hover);
-}
-
 :is(.rl-root, .rl-portal) :where(.rl-write__drop-end) {
   display: flex;
   align-items: center;
@@ -2225,33 +1611,6 @@
   margin-top: 4px;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-write__footer) {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--rl-space-3);
-  padding: 5px 12px;
-  border-top: 1px solid var(--rl-border);
-  background: var(--rl-bg-secondary);
-  color: var(--rl-text-muted);
-  font-size: 0.74rem;
-  line-height: 1.4;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-write__path) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-write__keys) {
-  flex: 0 0 auto;
-  color: var(--rl-text-faint);
-  white-space: nowrap;
-}
-
 /* ---- 大纲行：缩进引导线 / 折叠 / 圆点 / 选中 / 拖拽落点 ---- */
 
 :is(.rl-root, .rl-portal) :where(.rl-row) {
@@ -2263,9 +1622,7 @@
   border-radius: var(--rl-radius-s);
   color: var(--rl-text);
   line-height: 1.62;
-  /* 1000+ 行：按需渲染 + 固定固有高度，避免滚动条跳动 */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 30px;
+
 }
 
 :is(.rl-root, .rl-portal) :where(.rl-row:hover) {
@@ -2360,14 +1717,6 @@
 :is(.rl-root, .rl-portal) :where(.rl-row__fold:hover:not(:disabled)) {
   background: var(--rl-bg-hover);
   color: var(--rl-text);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-row__fold.is-folded) {
-  transform: rotate(0deg);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-row__fold:not(.is-folded)) {
-  transform: rotate(90deg);
 }
 
 :is(.rl-root, .rl-portal) :where(.rl-row__fold.is-placeholder) {
@@ -2589,86 +1938,6 @@
 
 /* ---- 关系摘要悬停浮层（Teleport 到 body 的 .rl-root.rl-portal） ---- */
 
-/* 关系摘要悬停浮层根节点自身即 .rl-root.rl-portal.rl-rel-pop（不接受后代匹配） */
-.rl-portal:where(.rl-rel-pop) {
-  position: fixed;
-  z-index: 995;
-  width: 300px;
-  max-width: calc(100vw - 16px);
-  max-height: 280px;
-  overflow-y: auto;
-  padding: 6px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-m);
-  background: var(--rl-bg);
-  color: var(--rl-text);
-  box-shadow: var(--rl-shadow-l);
-  font-family: var(--rl-font-ui);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-rel-pop__head) {
-  padding: 2px 6px 6px;
-  color: var(--rl-text-muted);
-  font-size: 0.74rem;
-  letter-spacing: 0.04em;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-rel-pop__list) {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-rel-pop__row) {
-  display: grid;
-  grid-template-columns: auto auto 1fr;
-  align-items: baseline;
-  gap: 2px 6px;
-  width: 100%;
-  padding: 5px 6px;
-  border: none;
-  border-radius: var(--rl-radius-s);
-  background: transparent;
-  color: var(--rl-text);
-  font: inherit;
-  font-size: 0.8rem;
-  text-align: left;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-rel-pop__row:hover) {
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-rel-pop__row.is-unresolved) {
-  opacity: 0.62;
-  text-decoration: line-through dotted;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-rel-pop__arrow) {
-  font-size: 0.78rem;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-rel-pop__label) {
-  font-weight: 600;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-rel-pop__title) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-rel-pop__sub, .rl-rel-pop__desc) {
-  grid-column: 1 / -1;
-  overflow: hidden;
-  color: var(--rl-text-muted);
-  font-size: 0.72rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ==========================================================================
  * 6. 大纲工具栏与颜色面板（WriteToolbar）
  * ========================================================================== */
@@ -2703,10 +1972,6 @@
   height: 18px;
   margin: 0 4px;
   background: var(--rl-border);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tb-spacer) {
-  flex: 1 1 auto;
 }
 
 :is(.rl-root, .rl-portal) :where(.rl-tb-btn) {
@@ -2900,40 +2165,6 @@
   pointer-events: none;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-tb-count) {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: 4px;
-  color: var(--rl-text-muted);
-  font-size: 0.76rem;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tb-count.is-search) {
-  color: var(--rl-text);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tb-count__text) {
-  font-variant-numeric: tabular-nums;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tb-clear) {
-  padding: 1px 6px;
-  border: 1px solid var(--rl-border-strong);
-  border-radius: var(--rl-radius-pill);
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  font-size: 0.7rem;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tb-clear:hover) {
-  color: var(--rl-text);
-  background: var(--rl-bg-hover);
-}
-
 /* ==========================================================================
  * 7. 共享控件：按钮 / chip / 输入 / 空状态 / 加载
  * ========================================================================== */
@@ -3050,7 +2281,7 @@
   box-shadow: var(--rl-focus-ring);
 }
 
-/* ---- chips（权重 / 标签 / 关系）：中性胶囊底，语义色由组件内联或权重令牌注入 ---- */
+/* ---- chips（标签 / 关系）：中性胶囊底，语义色由组件内联注入 ---- */
 
 :is(.rl-root, .rl-portal) :where(.rl-chip) {
   display: inline-flex;
@@ -3077,12 +2308,6 @@
   filter: brightness(1.08);
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-chip.is-weight) {
-  color: var(--rl-text);
-  border-color: var(--rl-border-strong);
-  background: var(--rl-bg-secondary);
-}
-
 :is(.rl-root, .rl-portal) :where(.rl-chip.is-tag) {
   border-color: color-mix(in srgb, currentColor 38%, var(--rl-border));
   background: color-mix(in srgb, currentColor 8%, transparent);
@@ -3102,27 +2327,6 @@
   opacity: 0.7;
   border-style: dashed;
   text-decoration: line-through dotted;
-}
-
-/* 权重色阶梯（仅作兜底；组件 scoped 规则优先） */
-:is(.rl-root, .rl-portal) :where(.rl-chip.is-weight.is-core) {
-  border-color: color-mix(in srgb, var(--lw-cyan) 48%, transparent);
-  background: color-mix(in srgb, var(--lw-cyan) 10%, transparent);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-chip.is-weight.is-key) {
-  border-color: color-mix(in srgb, var(--lw-cyan-soft) 44%, transparent);
-  background: color-mix(in srgb, var(--lw-cyan-soft) 9%, transparent);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-chip.is-weight.is-accent) {
-  border-color: color-mix(in srgb, var(--lw-moon) 44%, transparent);
-  background: color-mix(in srgb, var(--lw-moon) 9%, transparent);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-chip.is-weight.is-trivial) {
-  border-color: color-mix(in srgb, var(--lw-violet) 40%, transparent);
-  background: color-mix(in srgb, var(--lw-violet) 8%, transparent);
 }
 
 /* ---- 空状态 / 加载 / 旧版占位（LoreView 错误兜底仍使用 .rl-placeholder__*） ---- */
@@ -3292,485 +2496,6 @@
 }
 
 /* ==========================================================================
- * 8. 阅读视图：同级条目列（DetailList）+ 详情页（DetailView）
- * ========================================================================== */
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling) {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  color: var(--rl-text);
-  background: var(--rl-bg);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__head) {
-  flex: none;
-  padding: 18px 18px 12px;
-  border-bottom: 1px solid var(--rl-border);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__context) {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-2xs);
-  letter-spacing: 0.04em;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__dot) {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--rl-text-faint);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__title-row) {
-  display: flex;
-  align-items: center;
-  gap: var(--rl-space-2);
-  margin-top: var(--rl-space-2);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__title) {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  color: var(--rl-text);
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__collapse) {
-  flex: none;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__filter) {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 14px;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-2xs);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__select) {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 24px;
-  padding: 0 4px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-s);
-  background: var(--rl-bg);
-  color: var(--rl-text);
-  font: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__entries) {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__entry) {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  padding: 14px 18px;
-  border: none;
-  border-bottom: 1px solid var(--rl-border);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color var(--rl-motion-fast) var(--rl-ease);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__entry:hover) {
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__entry.is-selected) {
-  background: var(--rl-bg-active);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__entry.is-selected)::before {
-  content: '';
-  position: absolute;
-  top: 14px;
-  bottom: 14px;
-  left: 0;
-  width: 2px;
-  background: var(--rl-accent);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__entry-head) {
-  display: flex;
-  align-items: center;
-  gap: var(--rl-space-2);
-  min-width: 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__entry-title) {
-  display: inline-flex;
-  flex: 1 1 auto;
-  align-items: baseline;
-  gap: 5px;
-  min-width: 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__entry-weight) {
-  flex: none;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__entry-text) {
-  min-width: 0;
-  color: var(--rl-text);
-  font-size: 15.5px;
-  font-weight: 600;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__entry-caret) {
-  flex: none;
-  color: var(--rl-accent);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__desc) {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-xs);
-  line-height: 1.6;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__meta) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__tag) {
-  max-width: 120px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__tag-name) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__rel-count) {
-  margin-left: auto;
-  color: var(--rl-text-faint);
-  font-size: 10.5px;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__empty) {
-  margin: 0;
-  padding: 22px 14px;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-xs);
-  text-align: center;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__bottom) {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--rl-border);
-  background: var(--rl-bg-secondary);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-sibling__error) {
-  margin: 0;
-  color: var(--rl-danger);
-  font-size: var(--rl-fs-2xs);
-  line-height: 1.5;
-}
-
-/* ---- 详情页 ---- */
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__toolbar) {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--rl-space-2);
-  min-width: 0;
-  padding: 10px 20px;
-  border-bottom: 1px solid var(--rl-border);
-  background: var(--rl-bg-secondary);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__context) {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__toolbar-fill) {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__error) {
-  flex: none;
-  margin: 0;
-  padding: 8px 20px;
-  border-bottom: 1px solid var(--rl-border);
-  background: color-mix(in srgb, var(--rl-danger) 8%, transparent);
-  color: var(--rl-danger);
-  font-size: var(--rl-fs-xs);
-  line-height: 1.5;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__reader) {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 22px 28px 32px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__article) {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: 760px;
-  margin: 0 auto;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__meta) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__meta-left) {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--rl-space-2);
-  min-width: 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__meta-actions) {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__kind) {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-xs);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__weight-pill) {
-  line-height: 20px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__title) {
-  margin: 2px 0;
-  color: var(--rl-text);
-  font-size: clamp(24px, 2.4vw, 28px);
-  font-weight: 700;
-  line-height: 1.32;
-  letter-spacing: 0.01em;
-  overflow-wrap: anywhere;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__tags) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__tag) {
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__tag-name) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__images) {
-  display: flex;
-  flex-direction: column;
-  gap: var(--rl-space-2);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__prose) {
-  padding: 2px 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__section) {
-  margin-top: var(--rl-space-4);
-  padding-top: 14px;
-  border-top: 1px solid var(--rl-border);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__section-head) {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 8px;
-  color: var(--rl-text);
-  font-size: 13.5px;
-  font-weight: 600;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__section-head small) {
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-2xs);
-  font-weight: 400;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__section-head) :where(.rl-icon-btn) {
-  margin-left: auto;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__tiny) {
-  margin: 0;
-  padding: 4px 0;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-xs);
-  line-height: 1.6;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__relgrid) {
-  min-width: 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__child) {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 8px 6px;
-  border-radius: var(--rl-radius-s);
-  transition: background-color var(--rl-motion-fast) var(--rl-ease);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__child:hover) {
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__child-no) {
-  flex: none;
-  width: 22px;
-  color: var(--rl-text-faint);
-  font-family: var(--rl-font-mono);
-  font-size: var(--rl-fs-2xs);
-  letter-spacing: 0.02em;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__child-main) {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--rl-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__child-text) {
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--rl-fs-s);
-  font-weight: 600;
-  line-height: 1.5;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__child-desc) {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-2xs);
-  line-height: 1.5;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__child-go) {
-  flex: none;
-  color: var(--rl-text-faint);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__footer) {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--rl-space-3);
-  padding: 10px 20px;
-  border-top: 1px solid var(--rl-border);
-  background: var(--rl-bg-secondary);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__empty) {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--rl-space-2);
-  padding: 32px 24px;
-  text-align: center;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__empty-title) {
-  margin: 0;
-  color: var(--rl-text);
-  font-size: var(--rl-fs-m);
-  font-weight: 600;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-detail__empty-hint) {
-  max-width: 36em;
-  margin: 0;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-xs);
-  line-height: var(--rl-lh-relaxed);
-}
-
-/* ==========================================================================
  * 9. 导图检查器 / 条目摘要（Inspector）
  * ========================================================================== */
 
@@ -3891,29 +2616,12 @@
   overflow-wrap: anywhere;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-inspector__wi) {
-  flex: none;
-  margin-top: 4px;
-}
-
 :is(.rl-root, .rl-portal) :where(.rl-inspector__meta) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   margin-bottom: 12px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-inspector__weight) {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-pill);
-  font-size: var(--rl-fs-2xs);
-  line-height: 18px;
-  white-space: nowrap;
 }
 
 :is(.rl-root, .rl-portal) :where(.rl-inspector__tag) {
@@ -3932,13 +2640,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-inspector__tag-dot) {
-  flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
 }
 
 :is(.rl-root, .rl-portal) :where(.rl-inspector__p) {
@@ -4010,7 +2711,7 @@
   opacity: 0.62;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-inspector__rel-dot, .rl-inspector__child-wi) {
+:is(.rl-root, .rl-portal) :where(.rl-inspector__rel-dot) {
   flex: none;
   width: 5px;
   height: 5px;
@@ -4147,10 +2848,6 @@
   color: var(--rl-text);
   background: var(--rl-bg);
   border-left: 1px solid var(--rl-border);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-refs-host.is-overlay) :where(.rl-refs) {
-  border-left: 0;
 }
 
 :is(.rl-root, .rl-portal) :where(.rl-refs__head) {
@@ -4462,8 +3159,7 @@
   -webkit-user-select: none;
 }
 
-/* 目录树降级右键菜单直接挂在 FloatingLayer 根节点上（class="rl-context-menu rl-nav-menu"） */
-.rl-portal:where(.rl-nav-menu, .rl-overlay-fallback-host) {
+.rl-portal:where(.rl-overlay-fallback-host) {
   font-family: var(--rl-font-ui);
   font-size: var(--rl-fs-xs);
 }
@@ -4508,7 +3204,7 @@
 
 /* ---- 浮层面板公共头（可拖动把手） ---- */
 
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__head, .rl-relation-panel__head, .rl-peek__head) {
+:is(.rl-root, .rl-portal) :where(.rl-peek__head) {
   flex: none;
   display: flex;
   align-items: center;
@@ -4520,546 +3216,10 @@
   user-select: none;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__grip, .rl-relation-panel__grip) {
-  flex: none;
-  color: var(--rl-text-faint);
-  font-size: 12px;
-  letter-spacing: -1px;
-}
+/* 标签面板布局和控件由 TagPanel.vue 局部定义。 */
+/* 关系面板的布局和控件由 RelationPanel.vue 局部定义，避免同一元素叠加两套输入框样式。 */
 
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__title, .rl-relation-panel__title) {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--rl-text);
-  font-size: 12.5px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__close, .rl-relation-panel__close) {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--rl-radius-s);
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__close:hover, .rl-relation-panel__close:hover) {
-  background: var(--rl-bg-hover);
-  color: var(--rl-text);
-}
-
-/* ---- 标签面板 ---- */
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel) {
-  display: flex;
-  flex-direction: column;
-  width: 352px;
-  max-width: calc(100vw - 16px);
-  max-height: min(620px, calc(100vh - 24px));
-  overflow: hidden;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-l);
-  background: var(--rl-bg);
-  color: var(--rl-text);
-  box-shadow: var(--rl-shadow-l);
-  font-family: var(--rl-font-ui);
-  font-size: 12.5px;
-  user-select: none;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__body, .rl-relation-panel__body) {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 10px 12px 12px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__label, .rl-relation-panel__label) {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--rl-space-2);
-  color: var(--rl-text);
-  font-size: var(--rl-fs-2xs);
-  font-weight: 600;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__hint, .rl-relation-panel__hint) {
-  color: var(--rl-text-faint);
-  font-size: 10.5px;
-  font-weight: 400;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__subhint) {
-  margin: -4px 0 0;
-  color: var(--rl-text-muted);
-  font-size: 10.5px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__link) {
-  padding: 0 3px;
-  border: 0;
-  border-radius: var(--rl-radius-s);
-  background: transparent;
-  color: var(--rl-accent);
-  font: inherit;
-  font-size: inherit;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__link:hover) {
-  background: var(--rl-accent-wash);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weights) {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-m);
-  background: var(--rl-paper-sink);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weight-btn) {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  padding: 4px 3px;
-  border: 1px solid transparent;
-  border-radius: var(--rl-radius-s);
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  font-size: var(--rl-fs-2xs);
-  line-height: 1.25;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 140ms var(--rl-ease), border-color 140ms var(--rl-ease), color 140ms var(--rl-ease);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weight-btn:hover) {
-  color: var(--rl-text);
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weight-btn.is-active) {
-  color: var(--rl-text);
-  font-weight: 600;
-  border-color: var(--rl-accent-line);
-  background: var(--rl-accent-soft);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weight-btn.is-active.is-core, .rl-tag-panel__weight-btn.is-active.is-key) {
-  border-color: color-mix(in srgb, var(--lw-cyan) 68%, transparent);
-  background: color-mix(in srgb, var(--lw-cyan) 16%, transparent);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weights.is-compact) :where(.rl-tag-panel__weight-btn) {
-  padding: 3px 2px;
-  font-size: 10.5px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__weight-label) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__box, .rl-relation-panel__box) {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-m);
-  background: var(--rl-bg-secondary);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__grid) {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card-wrap) {
-  position: relative;
-  display: flex;
-  min-width: 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card) {
-  flex: 1 1 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 0;
-  min-height: 26px;
-  padding: 3px 16px 3px 6px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-pill);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: var(--rl-fs-2xs);
-  line-height: 1.35;
-  cursor: pointer;
-  transition: background-color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease), opacity var(--rl-motion-fast) var(--rl-ease);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card:not(.is-on)) {
-  opacity: 0.55;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card.is-on) {
-  font-weight: 600;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 42%, transparent);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card:hover) {
-  opacity: 1;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card-wi) {
-  flex: none;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card-name) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card-edit) {
-  position: absolute;
-  top: 50%;
-  right: 3px;
-  transform: translateY(-50%);
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  font-size: 10px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0.55;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__card-edit:hover, .rl-tag-panel__card-edit.is-active) {
-  opacity: 1;
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__empty, .rl-relation-panel__empty) {
-  padding: 10px 8px;
-  color: var(--rl-text-faint);
-  font-size: var(--rl-fs-2xs);
-  line-height: 1.6;
-  text-align: center;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__tag-editor) {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding-top: 7px;
-  border-top: 1px dashed var(--rl-border);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__tag-editor-head) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--rl-text-muted);
-  font-size: 10.5px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__more) {
-  align-self: center;
-  padding: 2px 8px;
-  border: 0;
-  border-radius: var(--rl-radius-s);
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  font-size: 10.5px;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__more:hover) {
-  color: var(--rl-text);
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__create) {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__input) {
-  flex: 1 1 auto;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-tag-panel__message) {
-  margin: 0;
-  color: var(--rl-danger);
-  font-size: var(--rl-fs-2xs);
-  line-height: 1.5;
-}
-
-/* ---- 关系面板 ---- */
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel) {
-  display: flex;
-  flex-direction: column;
-  width: 384px;
-  max-width: calc(100vw - 16px);
-  max-height: min(640px, calc(100vh - 24px));
-  overflow: hidden;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-l);
-  background: var(--rl-bg);
-  color: var(--rl-text);
-  box-shadow: var(--rl-shadow-l);
-  font-family: var(--rl-font-ui);
-  font-size: 12.5px;
-  user-select: none;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__search) {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-s);
-  background: var(--rl-bg);
-  color: var(--rl-text-muted);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__search:focus-within) {
-  border-color: var(--rl-accent);
-  box-shadow: var(--rl-focus-ring);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__search-input) {
-  flex: 1 1 auto;
-  min-height: 28px;
-  padding: 4px 0;
-  border: 0;
-  background: transparent;
-  color: var(--rl-text);
-  font: inherit;
-  font-size: var(--rl-fs-xs);
-  outline: none;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__searching) {
-  flex: none;
-  color: var(--rl-text-faint);
-  font-size: 10.5px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__results) {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  max-height: 180px;
-  overflow-y: auto;
-  padding: 4px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-s);
-  background: var(--rl-bg);
-  box-shadow: var(--rl-shadow);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__candidate) {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 5px 6px;
-  border: 0;
-  border-radius: var(--rl-radius-s);
-  background: transparent;
-  color: var(--rl-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__candidate:hover) {
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__cand-main) {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__cand-title) {
-  overflow: hidden;
-  font-size: var(--rl-fs-xs);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__cand-sub) {
-  overflow: hidden;
-  color: var(--rl-text-muted);
-  font-size: 10.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__cand-empty) {
-  padding: 10px 8px;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-2xs);
-  line-height: 1.6;
-  text-align: center;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__picked) {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid var(--rl-accent-line);
-  border-radius: var(--rl-radius-s);
-  background: var(--rl-accent-wash);
-  color: var(--rl-text);
-  font-size: var(--rl-fs-xs);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__picked-title) {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__picked-kind) {
-  flex: none;
-  color: var(--rl-text-muted);
-  font-size: 10.5px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__picked-clear) {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__picked-clear:hover) {
-  background: var(--rl-bg-hover);
-  color: var(--rl-text);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__chips) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__chip) {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-pill);
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  font-size: var(--rl-fs-2xs);
-  line-height: 1.5;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--rl-motion-fast) var(--rl-ease), border-color var(--rl-motion-fast) var(--rl-ease), color var(--rl-motion-fast) var(--rl-ease);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__chip:hover) {
-  color: var(--rl-text);
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__chip.is-on) {
-  color: var(--rl-accent);
-  border-color: var(--rl-accent-line);
-  background: var(--rl-accent-wash);
-  font-weight: 600;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__chip-reverse) {
-  color: var(--rl-text-faint);
-  font-size: 10px;
-  font-weight: 400;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__row2) {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__error) {
-  margin: 0;
-  color: var(--rl-danger);
-  font-size: var(--rl-fs-2xs);
-  line-height: 1.5;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__actions) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--rl-space-2);
-  margin-top: 2px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-relation-panel__direction-hint) {
-  color: var(--rl-text-faint);
-  font-size: 10.5px;
-}
-
-/* ---- 关系行（DetailView / ReferencesPane / RelationPanel 共用） ---- */
+/* ---- 关系行（ReferencesPane / RelationPanel / 摘要列共用） ---- */
 
 :is(.rl-root, .rl-portal) :where(.rl-rel-rows) {
   display: flex;
@@ -5375,184 +3535,6 @@
   white-space: nowrap;
 }
 
-/* ---- 右键菜单 ---- */
-
-:is(.rl-root, .rl-portal) :where(.rl-context-menu) {
-  min-width: 0;
-  max-height: min(620px, calc(100vh - 24px));
-  overflow-y: auto;
-  padding: 5px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-l);
-  background: var(--rl-bg);
-  color: var(--rl-text);
-  box-shadow: var(--rl-shadow-l);
-  font-family: var(--rl-font-ui);
-  font-size: 0.82rem;
-  user-select: none;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-head) {
-  padding: 4px 8px 6px;
-  overflow: hidden;
-  color: var(--rl-text-muted);
-  font-size: 0.72rem;
-  letter-spacing: 0.03em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-title) {
-  font-weight: 600;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-item) {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 28px;
-  padding: 4px 8px;
-  border: none;
-  border-radius: var(--rl-radius-s);
-  background: transparent;
-  color: var(--rl-text);
-  font: inherit;
-  font-size: 0.82rem;
-  line-height: 1.5;
-  text-align: left;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-item:hover:not(:disabled)) {
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-item:disabled) {
-  opacity: 0.42;
-  cursor: default;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-item.is-danger) {
-  color: var(--rl-danger);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-item.is-danger:hover:not(:disabled)) {
-  background: color-mix(in srgb, var(--rl-danger) 10%, transparent);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-item-icon) {
-  display: inline-flex;
-  color: var(--rl-text-muted);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-hint) {
-  margin-left: auto;
-  color: var(--rl-text-faint);
-  font-family: var(--rl-font-mono);
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-sep) {
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--rl-border);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-formats) {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 4px 5px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-fmt) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 26px;
-  height: 26px;
-  padding: 0 5px;
-  border: 1px solid transparent;
-  border-radius: var(--rl-radius-s);
-  background: transparent;
-  color: var(--rl-text);
-  font: inherit;
-  font-size: 0.8rem;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-fmt:hover:not(:disabled)) {
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-fmt:disabled) {
-  opacity: 0.42;
-  cursor: default;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-fmt--wide) {
-  padding: 0 8px;
-  font-size: 0.74rem;
-  white-space: nowrap;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-colors) {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 3px 8px 6px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-colors__label) {
-  color: var(--rl-text-muted);
-  font-size: 0.7rem;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-colors__row) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-swatch) {
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 1px solid color-mix(in srgb, var(--rl-text) 22%, transparent);
-  border-radius: var(--rl-radius-s);
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-swatch:hover:not(:disabled)) {
-  transform: scale(1.08);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-swatch:disabled) {
-  opacity: 0.4;
-  cursor: default;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-swatch--reset) {
-  width: auto;
-  height: 20px;
-  padding: 0 6px;
-  border-color: var(--rl-border-strong);
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  font-size: 10px;
-  line-height: 1;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-cm-swatch--reset:hover:not(:disabled)) {
-  color: var(--rl-text);
-  background: var(--rl-bg-hover);
-  transform: none;
-}
-
 /* ---- Peek 侧边预览 ---- */
 
 :is(.rl-root, .rl-portal) :where(.rl-peek) {
@@ -5854,62 +3836,6 @@
 
 /* ---- 导图横幅与工具栏 ---- */
 
-:is(.rl-root, .rl-portal) :where(.rl-map__banners) {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 10px 0;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-map__banner) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--rl-space-2);
-  padding: 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--rl-danger) 45%, transparent);
-  border-radius: var(--rl-radius-m);
-  background: color-mix(in srgb, var(--rl-danger) 10%, var(--rl-bg));
-  font-size: var(--rl-fs-xs);
-  line-height: 1.5;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-map__banner.is-warn) {
-  border-color: color-mix(in srgb, var(--rl-warning) 48%, transparent);
-  background: color-mix(in srgb, var(--rl-warning) 10%, var(--rl-bg));
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-map__banner-text) {
-  flex: 1 1 auto;
-  min-width: 180px;
-  color: var(--rl-text);
-  overflow-wrap: anywhere;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-map__banner-btn) {
-  min-height: 24px;
-  padding: 2px 9px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-s);
-  background: var(--rl-bg);
-  color: var(--rl-text);
-  font: inherit;
-  font-size: 11.5px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-map__banner-btn:hover) {
-  background: var(--rl-bg-hover);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-map__banner-btn.is-primary) {
-  border-color: var(--rl-accent-line);
-  color: var(--rl-accent);
-  font-weight: 600;
-}
-
 :is(.rl-root, .rl-portal) :where(.rl-map__toolbar) {
   flex: none;
   display: flex;
@@ -5919,21 +3845,6 @@
   padding: 8px 10px;
   border-bottom: 1px solid var(--rl-border);
   background: var(--rl-bg-secondary);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-map__mode) {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 9px;
-  border: 1px solid var(--rl-accent-line);
-  border-radius: var(--rl-radius-pill);
-  background: var(--rl-accent-wash);
-  color: var(--rl-accent);
-  font-size: var(--rl-fs-xs);
-  font-weight: 600;
-  line-height: 1.6;
-  white-space: nowrap;
 }
 
 :is(.rl-root, .rl-portal) :where(.rl-map__group) {
@@ -6047,17 +3958,6 @@
   font-weight: 600;
 }
 
-:is(.rl-root, .rl-portal) :where(.rl-map__hint) {
-  max-width: 100%;
-  margin-left: auto;
-  overflow: hidden;
-  color: var(--rl-text-muted);
-  font-size: var(--rl-fs-2xs);
-  line-height: 1.5;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 :is(.rl-root, .rl-portal) :where(.rl-map__body) {
   flex: 1 1 auto;
   display: flex;
@@ -6101,36 +4001,6 @@
   border-left: 1px solid var(--rl-border);
   background: var(--rl-bg);
   transition: width var(--rl-motion) var(--rl-ease);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-map__inspector.is-collapsed) {
-  width: var(--rl-rail-w, 40px);
-  max-width: var(--rl-rail-w, 40px);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-map__rail) {
-  flex: 1 1 auto;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--rl-space-2);
-  padding: 12px 0;
-  border: 0;
-  background: transparent;
-  color: var(--rl-text-muted);
-  font-family: inherit;
-  font-size: var(--rl-fs-xs);
-  cursor: pointer;
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-map__rail:hover) {
-  background: var(--rl-bg-hover);
-  color: var(--rl-text);
-}
-
-:is(.rl-root, .rl-portal) :where(.rl-map__rail-text) {
-  writing-mode: vertical-rl;
-  letter-spacing: 0.18em;
-  white-space: nowrap;
 }
 
 /* ---- 层级导图画布（TreeMap） ---- */
@@ -6672,7 +4542,7 @@
  * 13. 纸感内容区（仅作用于组件未声明背景的滚动容器，组件 scoped 背景优先）
  * ========================================================================== */
 
-:is(.rl-root, .rl-portal) :where(.rl-write__scroll, .rl-detail__reader, .rl-sibling__entries, .rl-inspector__scroll, .rl-refs__scroll, .rl-peek__scroll) {
+:is(.rl-root, .rl-portal) :where(.rl-write__scroll, .rl-inspector__scroll, .rl-refs__scroll, .rl-peek__scroll) {
   background-color: var(--rl-paper);
   background-image: linear-gradient(180deg, var(--rl-paper-edge), transparent 26px);
   background-repeat: no-repeat;
@@ -6716,24 +4586,17 @@
 }
 
 /* 主要滚动区预留槽位，避免内容增减时横向抖动（组件已声明时由其 scoped 规则接管） */
-:is(.rl-root, .rl-portal) :where(.rl-write__scroll, .rl-detail__reader, .rl-inspector__scroll, .rl-refs__scroll, .rl-peek__scroll, .rl-sibling__entries, .rl-nav-pane__body) {
+:is(.rl-root, .rl-portal) :where(.rl-write__scroll, .rl-inspector__scroll, .rl-refs__scroll, .rl-peek__scroll, .rl-nav-pane__body) {
   scrollbar-gutter: stable;
 }
 
 /* ==========================================================================
  * 15. 1000+ 节点大纲的低风险渲染优化（不改变布局，不引入虚拟化依赖）
- * - 行级 content-visibility + contain-intrinsic-size：屏幕外行跳过渲染，滚动条按 30px 估算不跳动；
+ * - 大纲按视口挂载，避免为每行创建独立的可见性检测；
  * - 列表/内层 contain: layout style：隔离行内样式/布局影响，不裁剪内容（无 paint containment）；
  * - 拖拽期间关闭行过渡，避免让位动画与落点指示互相抖动；
  * - 导图平移时才对缩放层启用 will-change，平时释放 GPU 层。
  * ========================================================================== */
-
-:is(.rl-root, .rl-portal) :where(.rl-row) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 30px;
-  contain-intrinsic-block-size: auto 30px;
-  overflow-anchor: auto;
-}
 
 :is(.rl-root, .rl-portal) :where(.rl-write__list) {
   contain: layout style;
@@ -6753,35 +4616,13 @@
 }
 
 /* ==========================================================================
- * 16. 响应式：窄屏 ≤1099px（抽屉 + 40px 细轨）、≤860px、≤640px
+ * 16. 响应式：窄屏 ≤1099px（目录抽屉）、≤860px、≤640px
  *     LoreShell / LoreView 通过 ResizeObserver 打 .is-narrow；这里同时提供媒体查询兜底。
  * ========================================================================== */
 
-/* 窄档：主区留出 40px 常驻细轨；抽屉覆盖在 .rl-body 上（见 §3 .rl-drawer-host） */
+/* 窄档：收起目录后不占宽度；抽屉覆盖在 .rl-body 上（见 §3 .rl-drawer-host） */
 .rl-shell.is-narrow .rl-main {
   min-width: 0;
-}
-
-.rl-shell.is-narrow :where(.rl-refs-host.is-overlay) {
-  top: 6px;
-  right: 6px;
-  bottom: 34px;
-  width: min(340px, calc(100% - 12px));
-}
-
-.rl-shell.is-narrow .rl-foot {
-  gap: 6px;
-  padding: 4px 10px;
-}
-
-.rl-shell.is-narrow .rl-foot__brand {
-  display: none;
-}
-
-.rl-shell.is-narrow .rl-foot__hints {
-  gap: var(--rl-space-2);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .rl-view-root.is-narrow {
@@ -6796,30 +4637,9 @@
     padding: 8px 10px;
   }
 
-  :is(.rl-root, .rl-portal) :where(.rl-header__actions) {
-    gap: 4px;
-  }
-
   :is(.rl-root, .rl-portal) :where(.rl-write-toolbar) {
     gap: 2px;
     padding: 4px 8px;
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-detail__reader) {
-    padding: 16px 16px 24px;
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-sibling__head) {
-    padding: 14px 14px 10px;
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-sibling__entry) {
-    padding: 12px 14px;
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-detail__toolbar, .rl-detail__footer) {
-    padding-right: 14px;
-    padding-left: 14px;
   }
 
   :is(.rl-root, .rl-portal) :where(.rl-map__inspector) {
@@ -6837,56 +4657,10 @@
 }
 
 @media (max-width: 860px) {
-  :is(.rl-root, .rl-portal) :where(.rl-write__keys) {
-    display: none;
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-map__hint) {
-    display: none;
-  }
-
   :is(.rl-root, .rl-portal) :where(.rl-map__inspector) {
     width: 264px;
   }
 
-  :is(.rl-root, .rl-portal) :where(.rl-detail__toolbar) :where(.rl-btn) {
-    padding-right: 8px;
-    padding-left: 8px;
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-detail__context) {
-    flex: 1 1 auto;
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-relation-panel__row2) {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 640px) {
-  :is(.rl-root, .rl-portal) :where(.rl-header__btn-label, .rl-header__popover-desc) {
-    display: none;
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-header__btn) {
-    padding: 4px 8px;
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-tag-panel__grid) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-tag-panel__weights) {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-detail__title) {
-    font-size: 22px;
-  }
-
-  :is(.rl-root, .rl-portal) :where(.rl-tb-count) {
-    margin-left: 0;
-  }
 }
 
 /* 触屏 / 无悬停：行尾操作与导图拖拽手柄常显，避免无法操作 */

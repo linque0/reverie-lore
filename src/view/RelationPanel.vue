@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 关联关系设置面板（全局单例浮层，零 props 容器；移植自桌面端 `src/components/LoreRelationPanel.vue`）。
  *
@@ -19,7 +20,7 @@
  * - 浮层用 `FloatingLayer`（`position: fixed`，视口坐标 = `x/y`；拖动 → `moveOverlay('relationPanel', x, y)`）；
  *   点外部 / `Esc` 由 FloatingLayer 通知后调用 `closeRelationPanel()`。
  */
-import { computed, defineComponent, h, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import type {
   LoreEndpointInput,
   LoreLinkTargetCandidate,
@@ -176,8 +177,12 @@ const reverse = ref('')
 const desc = ref('')
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null
-let searchBlurTimer: ReturnType<typeof setTimeout> | null = null
 let searchSeq = 0
+const searchField = ref<HTMLInputElement | null>(null)
+const labelField = ref<HTMLInputElement | null>(null)
+const results = ref<HTMLElement | null>(null)
+const listId = useId()
+const activeIndex = ref(0)
 
 function candidateKey(c: LoreLinkTargetCandidate): string {
   return `${c.kind}:${c.docPath}:${c.uid ?? c.path ?? ''}:${c.title}`
@@ -200,13 +205,13 @@ function isSelfCandidate(c: LoreLinkTargetCandidate): boolean {
   return Boolean(n.blockId && c.blockId && c.blockId === n.blockId)
 }
 
-async function runSearch(q: string): Promise<void> {
-  const seq = ++searchSeq
-  searching.value = true
+async function runSearch(q: string, seq: number): Promise<void> {
   try {
     const list = await store.searchLinkTargets(q, { limit: 30 })
     if (seq !== searchSeq) return
     candidates.value = list.filter((c) => !isSelfCandidate(c))
+    activeIndex.value = 0
+    if (results.value) results.value.scrollTop = 0
   } catch {
     if (seq === searchSeq) candidates.value = []
   } finally {
@@ -217,9 +222,12 @@ async function runSearch(q: string): Promise<void> {
 /** 防抖 80ms 触发目标搜索。 */
 function scheduleSearch(): void {
   if (searchTimer) clearTimeout(searchTimer)
+  // 在防抖窗口开始时让上一轮请求失效，避免快速回车选中旧查询的第一项。
+  const seq = ++searchSeq
+  searching.value = true
   searchTimer = setTimeout(() => {
     searchTimer = null
-    void runSearch(query.value)
+    void runSearch(query.value, seq)
   }, 80)
 }
 
@@ -231,45 +239,64 @@ function onTargetInput(): void {
 }
 
 function openResults(): void {
-  if (searchBlurTimer) {
-    clearTimeout(searchBlurTimer)
-    searchBlurTimer = null
-  }
+  if (resultsOpen.value) return
   resultsOpen.value = true
   scheduleSearch()
 }
 
-function onTargetBlur(): void {
-  if (searchBlurTimer) clearTimeout(searchBlurTimer)
-  searchBlurTimer = setTimeout(() => {
-    searchBlurTimer = null
-    resultsOpen.value = false
-  }, 120)
+function closeResults(): void {
+  searchSeq++
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = null
+  searching.value = false
+  resultsOpen.value = false
+  candidates.value = []
+  activeIndex.value = 0
 }
 
 function pickCandidate(c: LoreLinkTargetCandidate): void {
+  closeResults()
   selected.value = c
-  resultsOpen.value = false
+  query.value = ''
   error.value = ''
-  if (searchBlurTimer) {
-    clearTimeout(searchBlurTimer)
-    searchBlurTimer = null
-  }
 }
 
 function clearSelected(): void {
+  closeResults()
   selected.value = null
   query.value = ''
-  candidates.value = []
-  resultsOpen.value = false
   error.value = ''
+  void nextTick(() => {
+    searchField.value?.focus()
+    openResults()
+  })
 }
 
-function onSearchEnter(e: KeyboardEvent): void {
+function onSearchKey(e: KeyboardEvent): void {
   if (e.isComposing || e.keyCode === 229) return
-  if (!resultsOpen.value || !candidates.value.length) return
+  if (e.key === 'Escape' && resultsOpen.value) {
+    e.preventDefault()
+    e.stopPropagation()
+    closeResults()
+    return
+  }
+  if (searching.value) return
+  if (e.key === 'Enter') {
+    const candidate = candidates.value[activeIndex.value]
+    if (!resultsOpen.value || !candidate) return
+    e.preventDefault()
+    pickCandidate(candidate)
+    void nextTick(() => labelField.value?.focus())
+    return
+  }
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
   e.preventDefault()
-  pickCandidate(candidates.value[0])
+  if (!resultsOpen.value) return openResults()
+  if (!candidates.value.length) return
+  const next = activeIndex.value + (e.key === 'ArrowDown' ? 1 : -1)
+  activeIndex.value = Math.max(0, Math.min(next, candidates.value.length - 1))
+  const item = results.value?.children[activeIndex.value]
+  item?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 /** 候选 → `addRelation.to` 入参（node 端点用 uid，由 store 负责 ensureBlockId）。 */
@@ -417,25 +444,15 @@ function onHoverRelation(view: LoreRelationView | null): void {
 watch(
   () => store.state.overlays.relationPanel?.target ?? null,
   (t) => {
+    closeResults()
     if (!t) return
     query.value = ''
-    candidates.value = []
-    resultsOpen.value = false
     selected.value = null
     label.value = ''
     reverse.value = ''
     desc.value = ''
     error.value = ''
     hoverId.value = null
-    searchSeq += 1
-    if (searchTimer) {
-      clearTimeout(searchTimer)
-      searchTimer = null
-    }
-    if (searchBlurTimer) {
-      clearTimeout(searchBlurTimer)
-      searchBlurTimer = null
-    }
   }
 )
 
@@ -447,10 +464,7 @@ watch(
   }
 )
 
-onBeforeUnmount(() => {
-  if (searchTimer) clearTimeout(searchTimer)
-  if (searchBlurTimer) clearTimeout(searchBlurTimer)
-})
+onBeforeUnmount(closeResults)
 
 function onMove(x: number, y: number): void {
   store.moveOverlay('relationPanel', x, y)
@@ -466,579 +480,558 @@ function close(): void {
     v-if="panel && sourceNode"
     :x="panel.x"
     :y="panel.y"
-    :width="384"
-    :min-width="320"
+    :width="424"
     draggable
-    :close-on-outside="true"
-    :close-on-esc="true"
     layer-key="relationPanel"
     :z-index="1010"
     @move="onMove"
     @close="close"
   >
-    <section class="rl-relation-panel" role="dialog" aria-label="关联关系" @contextmenu.prevent>
-      <header class="rl-relation-panel__head" title="按住拖动面板">
+    <section class="rl-relation-panel" role="dialog" v-label="'关联关系'" @contextmenu.prevent>
+      <header class="rl-relation-panel__head" aria-description="按住拖动面板">
         <span class="rl-relation-panel__grip" aria-hidden="true">⠿</span>
-        <span class="rl-relation-panel__title" :title="sourceTitle">关联关系 · {{ sourceTitle }}</span>
-        <button
-          type="button"
-          class="rl-relation-panel__close"
-          title="关闭（Esc）"
-          aria-label="关闭关系面板"
-          @click="close"
-        >
-          <OIcon name="close" :size="14" />
+        <strong>关联关系</strong>
+        <span class="rl-relation-panel__title" :aria-description="sourceTitle">{{ sourceTitle }}</span>
+        <button type="button" class="rl-relation-panel__close" v-label="'关闭关系面板'" @click="close">
+          <OIcon name="close" :size="16" />
         </button>
       </header>
 
-      <div class="rl-relation-panel__body">
-        <!-- 已有关系 -->
-        <div class="rl-relation-panel__label">
-          <span>已有关系</span>
-          <span class="rl-relation-panel__hint">{{ entries.length }} 条 · 失效目标标「失效」</span>
-        </div>
-        <div class="rl-relation-panel__box">
-          <RelationRows
-            v-if="entries.length"
-            :items="entries"
-            removable
-            :clickable="false"
-            :focus-id="panel.focusRelationId ?? null"
-            :hover-id="hoverId"
-            @remove="remove"
-            @hover="onHoverRelation"
-          />
-          <div v-else class="rl-relation-panel__empty">暂无关联关系，用下方新建</div>
-        </div>
-
-        <!-- 新建关系 -->
-        <div class="rl-relation-panel__label">
-          <span>新建关系</span>
-          <span class="rl-relation-panel__hint">当前：{{ relKindLabel('node') }} → 目标</span>
-        </div>
-
-        <div class="rl-relation-panel__search">
-          <OIcon name="search" :size="13" />
-          <input
-            v-model="query"
-            class="rl-input rl-relation-panel__search-input"
-            type="text"
-            placeholder="搜索目标（设定节点 / 设定集 / 仓库笔记）"
-            spellcheck="false"
-            aria-label="搜索关系目标"
-            @input="onTargetInput"
-            @focus="openResults"
-            @blur="onTargetBlur"
-            @keydown.enter="onSearchEnter"
-          />
-          <span v-if="searching" class="rl-relation-panel__searching">搜索中…</span>
-        </div>
-
-        <div v-if="resultsOpen" class="rl-relation-panel__results" role="listbox" aria-label="关系目标候选">
-          <button
-            v-for="c in candidates"
-            :key="candidateKey(c)"
-            type="button"
-            role="option"
-            class="rl-relation-panel__candidate"
-            :title="`${relKindLabel(c.kind)} · ${c.title} · ${c.subtitle}`"
-            @mousedown.prevent="pickCandidate(c)"
-          >
-            <OIcon :name="candidateIcon(c)" :size="13" />
-            <span class="rl-relation-panel__cand-main">
-              <span class="rl-relation-panel__cand-title">{{ c.title }}</span>
-              <small class="rl-relation-panel__cand-sub">{{ relKindLabel(c.kind) }} · {{ c.subtitle }}</small>
-            </span>
-          </button>
-          <div v-if="!candidates.length" class="rl-relation-panel__cand-empty">
-            {{ searching ? '搜索中…' : '没有匹配的目标（可搜索设定节点、设定集或仓库中的 Markdown 笔记）' }}
+      <div class="rl-relation-panel__body" data-rl-no-drag>
+        <div class="rl-relation-panel__existing">
+          <div class="rl-relation-panel__label">
+            <strong>已有关系</strong>
+            <span class="rl-relation-panel__hint">{{ entries.length ? entries.length + ' 条' : '暂无关联' }}</span>
+          </div>
+          <div v-if="entries.length" class="rl-relation-panel__box">
+            <RelationRows
+              :items="entries"
+              removable
+              :clickable="false"
+              :focus-id="panel.focusRelationId ?? null"
+              :hover-id="hoverId"
+              @remove="remove"
+              @hover="onHoverRelation"
+            />
           </div>
         </div>
 
-        <div v-if="selected" class="rl-relation-panel__picked" :title="`${relKindLabel(selected.kind)} · ${selected.subtitle}`">
-          <OIcon :name="candidateIcon(selected)" :size="12" />
-          <span class="rl-relation-panel__picked-title">{{ selected.title }}</span>
-          <small class="rl-relation-panel__picked-kind">（{{ relKindLabel(selected.kind) }}）</small>
-          <button
-            type="button"
-            class="rl-relation-panel__picked-clear"
-            title="清除目标"
-            aria-label="清除已选目标"
-            @click="clearSelected"
-          >×</button>
-        </div>
-
-        <div class="rl-relation-panel__chips" role="group" aria-label="关系类型预设">
-          <button
-            v-for="p in REL_PRESETS"
-            :key="p.label"
-            type="button"
-            class="rl-relation-panel__chip"
-            :class="{ 'is-on': label === p.label }"
-            :aria-pressed="label === p.label"
-            :title="`${p.label}${p.reverse ? ` / ${p.reverse}` : ''}`"
-            @click="pickPreset(p)"
-          >
-            <OIcon :name="p.icon" :size="11" />
-            <span>{{ p.label }}</span>
-            <small v-if="p.reverse" class="rl-relation-panel__chip-reverse">/{{ p.reverse }}</small>
+        <div class="rl-relation-panel__label"><strong>新建关系</strong></div>
+        <div v-if="selected" class="rl-relation-panel__picked">
+          <OIcon :name="candidateIcon(selected)" :size="15" />
+          <span class="rl-relation-panel__cand-main">
+            <span class="rl-relation-panel__cand-title">{{ selected.title }}</span>
+            <small class="rl-relation-panel__cand-sub">{{ relKindLabel(selected.kind) }} · {{ selected.subtitle }}</small>
+          </span>
+          <button type="button" class="rl-relation-panel__picked-clear" v-label="'清除已选目标'" @click="clearSelected">
+            <OIcon name="close" :size="15" />
           </button>
         </div>
-
-        <div class="rl-relation-panel__row2">
-          <input
-            v-model="label"
-            class="rl-input"
-            type="text"
-            :maxlength="MAX_RELATION_LABEL_LENGTH"
-            placeholder="关系类型（可自定义）"
-            spellcheck="false"
-            aria-label="关系类型"
-            @input="error = ''"
-          />
-          <input
-            v-model="reverse"
-            class="rl-input"
-            type="text"
-            :maxlength="MAX_RELATION_LABEL_LENGTH"
-            placeholder="反向名（可选）"
-            spellcheck="false"
-            aria-label="反向名（可选）"
-            @input="error = ''"
-          />
+        <div v-else class="rl-relation-panel__target">
+          <div class="rl-relation-panel__search">
+            <OIcon name="search" :size="15" />
+            <input
+              ref="searchField"
+              v-model="query"
+              class="rl-relation-panel__search-input"
+              type="text"
+              role="combobox"
+              aria-autocomplete="list"
+              :aria-expanded="resultsOpen"
+              :aria-controls="resultsOpen ? listId : undefined"
+              :aria-activedescendant="resultsOpen && candidates.length ? listId + '-' + activeIndex : undefined"
+              placeholder="搜索设定节点、设定集或笔记"
+              spellcheck="false"
+              v-label="'搜索关系目标'"
+              @input="onTargetInput"
+              @focus="openResults"
+              @click="openResults"
+              @keydown="onSearchKey"
+            />
+            <button v-if="query" type="button" class="rl-relation-panel__picked-clear"
+              v-label="'清空搜索'" @mousedown.prevent @click="clearSelected">
+              <OIcon name="close" :size="14" />
+            </button>
+          </div>
+          <div v-if="resultsOpen" :id="listId" ref="results" class="rl-relation-panel__results"
+            role="listbox" :aria-busy="searching" v-label="'关系目标候选'">
+            <button
+              v-for="(c, i) in candidates"
+              :key="candidateKey(c)"
+              :id="listId + '-' + i"
+              type="button"
+              role="option"
+              tabindex="-1"
+              class="rl-relation-panel__candidate"
+              :aria-selected="i === activeIndex"
+              :aria-description="relKindLabel(c.kind) + ' · ' + c.title + ' · ' + c.subtitle"
+              @mousedown.prevent
+              @pointermove="!searching && (activeIndex = i)"
+              @click="!searching && pickCandidate(c)"
+            >
+              <OIcon :name="candidateIcon(c)" :size="15" />
+              <span class="rl-relation-panel__cand-main">
+                <span class="rl-relation-panel__cand-title">{{ c.title }}</span>
+                <small class="rl-relation-panel__cand-sub">{{ relKindLabel(c.kind) }} · {{ c.subtitle }}</small>
+              </span>
+            </button>
+            <div v-if="!candidates.length" class="rl-relation-panel__cand-empty" role="status">
+              {{ searching ? '搜索中…' : '未找到匹配的目标，试试其他关键词' }}
+            </div>
+          </div>
         </div>
-        <input
-          v-model="desc"
-          class="rl-input"
-          type="text"
-          :maxlength="MAX_RELATION_DESCRIPTION_LENGTH"
-          placeholder="描述（可选，如：大陆东南沿海）"
-          spellcheck="false"
-          aria-label="关系描述"
-          @input="error = ''"
-        />
 
-        <p v-if="error" class="rl-relation-panel__error" role="alert">{{ error }}</p>
-
-        <div class="rl-relation-panel__actions">
-          <span class="rl-relation-panel__direction-hint">方向：当前条目 → 目标</span>
-          <button
-            type="button"
-            class="rl-btn rl-btn--primary"
-            :disabled="!selected || !label.trim()"
-            title="添加关联关系"
-            @click="add"
-          >添加</button>
+        <div class="rl-relation-panel__fields" @focusin="closeResults">
+          <div class="rl-relation-panel__label"><strong>关系类型</strong></div>
+          <div class="rl-relation-panel__chips" role="group" v-label="'关系类型预设'">
+            <button
+              v-for="p in REL_PRESETS"
+              :key="p.label"
+              type="button"
+              class="rl-relation-panel__chip"
+              :class="{ 'is-on': label === p.label }"
+              :aria-pressed="label === p.label"
+              :aria-description="p.reverse ? p.label + ' / ' + p.reverse : p.label"
+              @mousedown.prevent
+              @click="pickPreset(p)"
+            >
+              <OIcon :name="p.icon" :size="13" />
+              <span>{{ p.label }}</span>
+            </button>
+          </div>
+          <div class="rl-relation-panel__row2">
+            <label>正向名称
+              <input ref="labelField" v-model="label" class="rl-input" type="text"
+                :maxlength="MAX_RELATION_LABEL_LENGTH" placeholder="选择或自定义" spellcheck="false" @input="error = ''" />
+            </label>
+            <label>反向名称
+              <input v-model="reverse" class="rl-input" type="text"
+                :maxlength="MAX_RELATION_LABEL_LENGTH" placeholder="选填" spellcheck="false" @input="error = ''" />
+            </label>
+          </div>
+          <input v-model="desc" class="rl-input" type="text"
+            :maxlength="MAX_RELATION_DESCRIPTION_LENGTH" placeholder="关系描述（选填）"
+            spellcheck="false" v-label="'关系描述'" @input="error = ''" />
         </div>
       </div>
+
+      <footer class="rl-relation-panel__footer" data-rl-no-drag>
+        <p v-if="error" class="rl-relation-panel__error" role="alert">{{ error }}</p>
+        <div class="rl-relation-panel__actions">
+          <div class="rl-relation-panel__direction-hint">
+            <span>{{ sourceTitle }}</span>
+            <strong>{{ label.trim() }}</strong>
+            <span aria-hidden="true">→</span>
+            <span>{{ selected?.title || '目标' }}</span>
+          </div>
+          <button type="button" class="rl-btn rl-btn--primary" :disabled="!selected || !label.trim()"
+            aria-description="添加关联关系" @click="add">添加关系</button>
+        </div>
+      </footer>
     </section>
   </FloatingLayer>
 </template>
 
 <style scoped>
 .rl-relation-panel {
+  --panel-pad: clamp(10px, 3.5vw, 16px);
   display: flex;
   flex-direction: column;
-  width: 384px;
-  max-width: calc(100vw - 16px);
-  max-height: min(640px, calc(100vh - 24px));
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-l, 12px);
+  width: 100%;
+  min-width: 0;
+  max-height: min(700px, calc(100vh - 18px));
+  color: var(--rl-text);
   background: var(--rl-bg);
   box-shadow: var(--rl-shadow-l);
-  color: var(--rl-text);
-  font-family: var(--rl-font);
-  font-size: 12.5px;
-  user-select: none;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-l);
   overflow: hidden;
+  font: 400 13px/1.45 var(--rl-font-ui);
+  user-select: none;
+}
+
+.rl-relation-panel__head,
+.rl-relation-panel__label,
+.rl-relation-panel__actions,
+.rl-relation-panel__direction-hint,
+.rl-relation-panel__search,
+.rl-relation-panel__picked {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .rl-relation-panel__head {
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  padding: 10px var(--panel-pad);
+  background: var(--rl-paper-wash);
   border-bottom: 1px solid var(--rl-border);
-  background: var(--rl-bg-secondary);
   cursor: move;
 }
 
 .rl-relation-panel__grip {
-  flex: none;
   color: var(--rl-text-faint);
-  font-size: 12px;
-  letter-spacing: -1px;
+  font-size: 15px;
+}
+
+.rl-relation-panel__head strong {
+  flex: none;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .rl-relation-panel__title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--rl-text);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.rl-relation-panel__close {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: var(--rl-radius-s, 4px);
-  background: transparent;
-  color: var(--rl-text-muted);
-  cursor: pointer;
-}
-
-.rl-relation-panel__close:hover {
-  color: var(--rl-text);
-  background: var(--rl-bg-hover);
-}
-
-.rl-relation-panel__body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 10px;
-}
-
-.rl-relation-panel__label {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  color: var(--rl-text-muted);
-  font-size: 11px;
-}
-
-.rl-relation-panel__hint {
-  color: var(--rl-text-faint);
-  text-align: right;
-}
-
-.rl-relation-panel__box {
-  max-height: 190px;
-  overflow-y: auto;
-  padding: 6px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-m, 8px);
-  background: var(--rl-bg-secondary);
-}
-
-.rl-relation-panel__empty {
-  padding: 8px 2px;
-  color: var(--rl-text-muted);
-  font-size: 11.5px;
-  text-align: center;
-}
-
-.rl-relation-panel__search {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-s, 4px);
-  background: var(--rl-bg);
-  color: var(--rl-text-muted);
-}
-
-.rl-relation-panel__search:focus-within {
-  border-color: var(--rl-accent);
-}
-
-.rl-relation-panel__search-input {
-  flex: 1;
-  min-width: 0;
-  height: 28px;
-  padding: 4px 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--rl-text);
-  font: inherit;
-  font-size: 12px;
-}
-
-.rl-relation-panel__searching {
-  flex: none;
-  color: var(--rl-text-faint);
-  font-size: 10.5px;
-  white-space: nowrap;
-}
-
-.rl-relation-panel__results {
-  max-height: 184px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 4px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-m, 8px);
-  background: var(--rl-bg);
-  box-shadow: var(--rl-shadow);
-}
-
-.rl-relation-panel__candidate {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  width: 100%;
-  min-width: 0;
-  padding: 5px 6px;
-  border: none;
-  border-radius: var(--rl-radius-s, 4px);
-  background: transparent;
-  color: var(--rl-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.rl-relation-panel__candidate:hover,
-.rl-relation-panel__candidate:focus-visible {
-  background: var(--rl-bg-hover);
-  outline: none;
-}
-
-.rl-relation-panel__candidate > :first-child {
-  flex: none;
-  margin-top: 2px;
-}
-
-.rl-relation-panel__cand-main {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
   min-width: 0;
   flex: 1;
-}
-
-.rl-relation-panel__cand-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--rl-text);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.rl-relation-panel__cand-sub {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--rl-text-muted);
-  font-size: 10.5px;
+  padding-left: 10px;
+  border-left: 1px solid var(--rl-border);
+  font-size: 13px;
   font-weight: 400;
-}
-
-.rl-relation-panel__cand-empty {
-  padding: 8px 6px;
   color: var(--rl-text-muted);
-  font-size: 11.5px;
-  line-height: 1.6;
 }
 
-.rl-relation-panel__picked {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+/* 限定在本浮层，避免 Obsidian 的单行按钮高度、阴影和默认内边距挤压两行候选。 */
+.rl-relation-panel button {
+  appearance: none;
   min-width: 0;
-  padding: 4px 6px;
-  border: 1px solid color-mix(in srgb, var(--rl-accent) 45%, var(--rl-border));
-  border-radius: var(--rl-radius-s, 4px);
-  background: color-mix(in srgb, var(--rl-accent) 10%, transparent);
-}
-
-.rl-relation-panel__picked > :first-child {
-  flex: none;
-  color: var(--rl-text-muted);
-}
-
-.rl-relation-panel__picked-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--rl-text);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.rl-relation-panel__picked-kind {
-  flex: none;
-  color: var(--rl-text-muted);
-  font-size: 10.5px;
-}
-
-.rl-relation-panel__picked-clear {
-  flex: none;
-  margin-left: auto;
-  padding: 0 4px;
-  border: none;
-  border-radius: var(--rl-radius-s, 4px);
-  background: transparent;
-  color: var(--rl-text-muted);
-  font-size: 14px;
-  line-height: 1.3;
+  max-height: none;
+  height: auto;
+  margin: 0;
+  box-shadow: none;
   cursor: pointer;
+  font-family: inherit;
 }
 
-.rl-relation-panel__picked-clear:hover {
-  color: var(--rl-text);
-  background: var(--rl-bg-hover);
-}
-
-.rl-relation-panel__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.rl-relation-panel__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 7px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-s, 4px);
-  background: transparent;
-  color: var(--rl-text-muted);
-  font: inherit;
-  font-size: 11.5px;
-  line-height: 16px;
-  cursor: pointer;
-  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
-}
-
-.rl-relation-panel__chip:hover {
-  color: var(--rl-text);
-  border-color: var(--rl-border-strong);
-}
-
-.rl-relation-panel__chip-reverse {
-  color: var(--rl-text-faint);
-  font-size: 10px;
-  font-weight: 400;
-}
-
-.rl-relation-panel__chip:focus-visible {
-  outline: 1px solid var(--rl-accent);
+.rl-relation-panel button:focus-visible {
+  outline: 2px solid var(--rl-accent);
   outline-offset: 1px;
 }
 
-.rl-relation-panel__chip.is-on {
+.rl-relation-panel button:is(.rl-relation-panel__close, .rl-relation-panel__picked-clear),
+.rl-relation-panel :deep(.rl-rel-row__remove) {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  border-radius: var(--rl-radius-s);
+  color: var(--rl-text-muted);
+  background: transparent;
+  box-shadow: none;
+}
+
+.rl-relation-panel button:is(.rl-relation-panel__close, .rl-relation-panel__picked-clear):hover {
+  background: var(--rl-bg-hover);
   color: var(--rl-text);
-  border-color: color-mix(in srgb, var(--rl-accent) 65%, transparent);
-  background: color-mix(in srgb, var(--rl-accent) 14%, transparent);
+}
+
+.rl-relation-panel__body {
+  flex: 1 1 auto;
+  display: block;
+  min-height: 0;
+  padding: 12px var(--panel-pad) 14px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.rl-relation-panel__existing {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--rl-border);
+}
+
+.rl-relation-panel__label {
+  justify-content: space-between;
+  color: var(--rl-text);
+  font-size: 13px;
+}
+
+.rl-relation-panel__label strong { font-weight: 600 }
+.rl-relation-panel__hint { font-size: 12px; font-weight: 400; color: var(--rl-text-muted) }
+
+.rl-relation-panel__box {
+  overflow: hidden auto;
+  padding: 0;
+  margin-top: 6px;
+  max-height: clamp(70px, 17vh, 142px);
+  border: 0;
+  background: transparent;
+}
+
+/* 关系描述独占第二行，避免在短行内与关系两端及删除按钮抢宽度。 */
+.rl-relation-panel__box :deep(.rl-rel-row) {
+  display: grid;
+  grid-template-columns: fit-content(32%) auto minmax(0, 1fr) auto auto;
+  gap: 2px 6px;
+  padding: 5px 4px;
+}
+
+.rl-relation-panel__box :deep(.rl-rel-row__kind) { min-width: 0 }
+.rl-relation-panel__box :deep(.rl-rel-row__other) { max-width: none }
+.rl-relation-panel__box :deep(.rl-rel-row__fill) { display: none }
+.rl-relation-panel__box :deep(.rl-rel-row__desc) {
+  grid-column: 1 / 5;
+  grid-row: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.rl-relation-panel__box :deep(.rl-rel-row__remove) {
+  grid-column: 5;
+  grid-row: 1;
+  font-size: 16px;
+}
+.rl-relation-panel__box :deep(.rl-rel-row__remove:hover) {
+  color: var(--rl-danger);
+  background: var(--rl-bg-hover);
+}
+
+.rl-relation-panel__target,
+.rl-relation-panel__picked { margin-top: 7px }
+
+.rl-relation-panel__search,
+.rl-relation-panel input.rl-input {
+  min-width: 0;
+  width: 100%;
+  height: auto;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  color: var(--rl-text);
+  background: var(--rl-bg);
+  box-shadow: none;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  outline: none;
+}
+
+.rl-relation-panel__search { color: var(--rl-text-muted); padding-block: 4px }
+.rl-relation-panel__search:focus-within,
+.rl-relation-panel input.rl-input:focus {
+  outline: none;
+  border-color: var(--rl-accent);
+  box-shadow: var(--rl-focus-ring);
+}
+
+/* 仅外层绘制焦点框，内部输入框不再叠加通用 .rl-input 的边框。 */
+.rl-relation-panel__search input.rl-relation-panel__search-input,
+.rl-relation-panel__search input.rl-relation-panel__search-input:focus {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  height: 26px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  color: var(--rl-text);
+  font: inherit;
+}
+.rl-relation-panel input::placeholder { color: var(--rl-text-faint) }
+
+.rl-relation-panel__results {
+  display: block;
+  margin-top: 6px;
+  padding: 4px;
+  max-height: clamp(114px, 30vh, 218px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 4px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-bg);
+  box-shadow: none;
+}
+
+.rl-relation-panel button.rl-relation-panel__candidate,
+.rl-relation-panel__picked {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  justify-content: stretch;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: 52px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  color: var(--rl-text-muted);
+  text-align: left;
+}
+.rl-relation-panel button.rl-relation-panel__candidate[aria-selected="true"] {
+  color: var(--rl-accent);
+  background: var(--rl-accent-wash);
+}
+.rl-relation-panel__results[aria-busy="true"] .rl-relation-panel__candidate { opacity: .6 }
+
+.rl-relation-panel__cand-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 2px;
+  min-width: 0;
+}
+
+.rl-relation-panel__title,
+.rl-relation-panel__cand-title,
+.rl-relation-panel__cand-sub,
+.rl-relation-panel__direction-hint > * {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rl-relation-panel__cand-title {
+  color: var(--rl-text);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+
+.rl-relation-panel__cand-sub {
+  color: var(--rl-text-muted);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.rl-relation-panel__cand-empty {
+  padding: 15px 8px;
+  color: var(--rl-text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.rl-relation-panel__picked {
+  grid-template-columns: 18px minmax(0, 1fr) 24px;
+  color: var(--rl-accent);
+  border: 1px solid var(--rl-accent-line);
+  background: var(--rl-accent-wash);
+  border-radius: var(--rl-radius-m);
+}
+.rl-relation-panel__picked .rl-relation-panel__cand-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.rl-relation-panel__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  margin-top: 14px;
+}
+.rl-relation-panel__chips {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rl-relation-panel button.rl-relation-panel__chip {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 1px;
+  min-height: 30px;
+  border: 1px solid var(--rl-border);
+  border-radius: var(--rl-radius-s);
+  background: transparent;
+  color: var(--rl-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.rl-relation-panel button.rl-relation-panel__chip:hover {
+  border-color: var(--rl-border-strong);
+  color: var(--rl-text);
+  background: var(--rl-bg-hover);
+}
+
+.rl-relation-panel button.rl-relation-panel__chip.is-on {
+  border-color: var(--rl-accent-line);
+  color: var(--text-accent, var(--rl-accent));
+  background: var(--rl-accent-soft);
   font-weight: 600;
 }
 
 .rl-relation-panel__row2 {
-  display: flex;
-  gap: 6px;
-}
-
-.rl-relation-panel__row2 > * {
-  flex: 1;
-  min-width: 0;
-}
-
-.rl-input {
-  width: 100%;
-  min-width: 0;
-  height: 28px;
-  padding: 4px 8px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-s, 4px);
-  background: var(--rl-bg);
-  color: var(--rl-text);
-  font: inherit;
-  font-size: 12px;
-}
-
-.rl-input:focus {
-  outline: 1px solid var(--rl-accent);
-  outline-offset: 0;
-}
-
-.rl-input::placeholder {
-  color: var(--rl-text-faint);
-}
-
-.rl-relation-panel__error {
-  margin: 0;
-  color: var(--text-error, var(--rl-text-muted));
-  font-size: 11.5px;
-  line-height: 1.5;
-}
-
-.rl-relation-panel__actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  padding-top: 2px;
+}
+
+.rl-relation-panel__row2 label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--rl-text-muted);
+}
+
+.rl-relation-panel__footer {
+  flex: none;
+  padding: 10px var(--panel-pad);
+  border-top: 1px solid var(--rl-border);
+  background: var(--rl-paper-wash);
+}
+.rl-relation-panel__error {
+  margin: 0 0 6px;
+  color: var(--rl-danger);
+  overflow-wrap: anywhere;
+  font-size: 12px;
 }
 
 .rl-relation-panel__direction-hint {
-  color: var(--rl-text-faint);
-  font-size: 10.5px;
-}
-
-.rl-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 4px 12px;
-  border: 1px solid var(--rl-border);
-  border-radius: var(--rl-radius-s, 4px);
-  background: transparent;
-  color: var(--rl-text);
-  font: inherit;
+  flex: 1 1 auto;
+  gap: 5px;
   font-size: 12px;
-  line-height: 1.5;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  color: var(--rl-text-muted);
 }
-
-.rl-btn:hover:not(:disabled) {
-  background: var(--rl-bg-hover);
+.rl-relation-panel__direction-hint strong {
+  max-width: 32%;
+  color: var(--text-accent, var(--rl-accent));
 }
+.rl-relation-panel__direction-hint strong:empty { display: none }
+.rl-relation-panel__direction-hint > :nth-child(3) { flex: none }
 
-.rl-btn:focus-visible {
-  outline: 1px solid var(--rl-accent);
-  outline-offset: 1px;
-}
-
-.rl-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.rl-btn--primary {
-  border-color: color-mix(in srgb, var(--rl-accent) 62%, var(--rl-border));
-  background: color-mix(in srgb, var(--rl-accent) 14%, transparent);
+.rl-relation-panel button.rl-btn--primary {
+  flex: none;
+  padding: 6px 14px;
+  border-radius: var(--rl-radius-m);
+  background: var(--rl-accent);
+  color: var(--rl-on-accent);
+  border: none;
+  font: inherit;
   font-weight: 600;
+  min-height: 32px;
 }
+.rl-relation-panel button.rl-btn--primary:hover:not(:disabled) { background: var(--rl-accent-hover) }
+.rl-relation-panel button.rl-btn--primary:disabled { opacity: .48; cursor: default }
 
-.rl-btn--primary:hover:not(:disabled) {
-  border-color: var(--rl-accent);
-  background: color-mix(in srgb, var(--rl-accent) 22%, transparent);
+@media (max-width: 370px) {
+  .rl-relation-panel__chips { gap: 4px }
+  .rl-relation-panel__chip :deep(svg) { display: none }
+  .rl-relation-panel button.rl-btn--primary { padding-inline: 9px }
+}
+@media (max-height: 550px) {
+  .rl-relation-panel__head, .rl-relation-panel__footer { padding-block: 6px }
+  .rl-relation-panel__body { padding-block: 8px }
+  .rl-relation-panel__existing { margin-bottom: 8px; padding-bottom: 8px }
+  .rl-relation-panel__fields { margin-top: 10px; gap: 7px }
 }
 </style>

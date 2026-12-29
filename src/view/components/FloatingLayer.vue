@@ -3,7 +3,7 @@
  * 浮层宿主组件（纯展示 + 交互，无 store 依赖；契约见 docs/CONTRACTS.md 5.1 / 3.4）。
  *
  * 职责：
- * - `Teleport to="body"`，根节点写 `.rl-root.rl-portal.rl-floating`，继承 `--rl-*` / `--lw-*` 主题变量；
+ * - `Teleport to="body"`，根节点写 `.rl-root.rl-portal.rl-floating`，继承 `--rl-*` 主题变量；
  * - 以视口坐标（`x` / `y`，即 clientX / clientY）定位，自动夹在视口内（四周 8px 安全边距）；
  * - `draggable` 时按住空白处拖动，实时 emit `move(x, y)`（已夹紧的坐标，父级可直接写回 store）；
  * - `closeOnOutside` 时点击浮层外部 emit `close('outside')`；`closeOnEsc` 时按 Esc（仅最上层浮层响应）emit `close('esc')`；

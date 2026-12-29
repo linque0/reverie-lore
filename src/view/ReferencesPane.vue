@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
- * 链接与引用面板（零 props 容器，移植自桌面端 `src/components/skins/latent/lore/LoreReferences.vue`）。
+ * 链接与引用面板（stacked 表示停靠在底部，移植自桌面端 `src/components/skins/latent/lore/LoreReferences.vue`）。
  *
  * 三标签（`state.ui.referenceTab`）：反向链接 / 本页目录 / 关系。
  * - 反向链接：直接读 store 的 `activeBacklinks`（由 `buildBacklinkIndex` 按节点级块 ID 扫描 `[[...#^id]]` 得到；
@@ -13,7 +14,9 @@
  *   「＋ 建立关系」→ `openRelationPanel`。
  * 标签切换 → `setReferenceTab`；关闭 → `setLinksOpen(false)`。
  */
-import { computed, defineComponent, h, ref } from 'vue'
+import { vaultCitations } from './common/vault-links'
+import { WORKBENCH } from './workbench'
+import { computed, defineComponent, h, inject, onBeforeUnmount, ref, watch } from 'vue'
 import type {
   LoreBacklink,
   LoreOutgoingLink,
@@ -22,6 +25,7 @@ import type {
 } from '../core/types'
 import { lorePath } from '../core/tree'
 import { useLoreStore } from './lore-context'
+import Inspector from './Inspector.vue'
 import RelationRows from './RelationRows.vue'
 
 /**
@@ -61,18 +65,44 @@ const OIcon = defineComponent({
   },
 })
 
+defineProps<{ stacked?: boolean }>()
 const store = useLoreStore()
 
-const tab = computed<LoreReferenceTab>(() => store.state.ui.referenceTab)
-const backlinks = computed<LoreBacklink[]>(() => store.state.activeBacklinks)
-const outgoing = computed<LoreOutgoingLink[]>(() => store.state.activeOutgoingLinks)
-const relations = computed<LoreRelationView[]>(() => store.state.activeRelations)
+const host = inject(WORKBENCH)!
+const pin = host.pinned
+const targetPath = computed(() => pin.value?.path ?? store.state.activeDocPath)
+const targetDoc = computed(() => targetPath.value ? store.state.docsByPath[targetPath.value] : null)
+const current = computed(() => pin.value ? store.getNode(pin.value.path, pin.value.uid) : store.state.activeNode)
+watch(current, n => { if (!n && pin.value) pin.value = null }, { immediate: true })
+const pinnedLinks = computed(() => pin.value ? store.inspectLinks(pin.value.path, pin.value.uid) : null)
+function togglePin() {
+  if (pin.value) pin.value = null
+  else if (current.value) pin.value = { path: current.value.docPath, uid: current.value.uid }
+}
+
+const revision = ref(0)
+const cacheEvent = host.cache.on('resolved', () => { revision.value++ })
+onBeforeUnmount(() => host.cache.offref(cacheEvent))
+const citations = computed(() => {
+  const path = targetPath.value
+  if (!path) return null
+  void revision.value
+  return vaultCitations(host.cache, path, new Set(Object.keys(store.state.docsByPath)))
+})
+const externalSources = computed(() => citations.value?.get(current.value?.blockId ?? '') ?? [])
+const totalLinks = computed(() => backlinks.value.length + externalSources.value.length)
+
+type InspectorTab = LoreReferenceTab | 'overview'
+const tab = computed<InspectorTab>(() => host.overview.value ? 'overview' : store.state.ui.referenceTab)
+const backlinks = computed<LoreBacklink[]>(() => pinnedLinks.value?.backlinks ?? store.state.activeBacklinks)
+const outgoing = computed<LoreOutgoingLink[]>(() => pinnedLinks.value?.outgoing ?? store.state.activeOutgoingLinks)
+const relations = computed<LoreRelationView[]>(() => pinnedLinks.value?.relations ?? store.state.activeRelations)
 const hoverRelationId = ref<string | null>(null)
 const actionError = ref('')
 
 /** 本页目录：文档根节点（parentId === null）与标题行（blockType === 'heading'），保持文档顺序。 */
 const tocItems = computed(() => {
-  const doc = store.state.activeDoc
+  const doc = targetDoc.value
   if (!doc) return []
   return doc.nodes
     .filter((n) => n.parentId === null || n.blockType === 'heading')
@@ -87,21 +117,23 @@ const tocItems = computed(() => {
 })
 
 const tabs = computed(() => [
-  { id: 'backlinks' as LoreReferenceTab, label: '反向链接', count: backlinks.value.length },
-  { id: 'toc' as LoreReferenceTab, label: '本页目录', count: tocItems.value.length },
+  { id: 'overview' as const, label: '概览', count: null },
+  { id: 'backlinks' as LoreReferenceTab, label: '引用', count: totalLinks.value },
+  { id: 'toc' as LoreReferenceTab, label: '目录', count: tocItems.value.length },
   { id: 'relations' as LoreReferenceTab, label: '关系', count: relations.value.length },
 ])
 
 const backlinkTargetTitle = computed(() => {
-  const n = store.state.activeNode
-  const d = store.state.activeDoc
-  return String((n ? n.text : d ? d.title : '') || '').trim() || '当前节点'
+  const n = current.value
+  const d = targetDoc.value
+  return String(n?.blockId ? n.text : d?.title || '').trim() || '当前设定集'
 })
 
-const backlinkSourceCount = computed(() => new Set(backlinks.value.map((b) => b.sourceDocPath)).size)
+const backlinkSourceCount = computed(() => new Set([...backlinks.value.map(b => b.sourceDocPath), ...externalSources.value.map(b => b.path)]).size)
 
-function switchTab(next: LoreReferenceTab): void {
-  store.setReferenceTab(next)
+function switchTab(next: InspectorTab): void {
+  host.overview.value = next === 'overview'
+  if (next !== 'overview') store.setReferenceTab(next)
 }
 
 function close(): void {
@@ -157,8 +189,12 @@ function outgoingTitleAttr(link: LoreOutgoingLink): string {
 
 /** 点击出链 → 打开 Peek（设定节点 / 设定集 / 普通笔记）；未解析时再尝试 `openLink`。 */
 function openOutgoingPeek(link: LoreOutgoingLink, e: MouseEvent): void {
-  const sourceDocPath = store.state.activeDocPath
+  const sourceDocPath = targetPath.value
   if (!sourceDocPath) return
+  if (e.ctrlKey || e.metaKey) {
+    void store.openLink(link.raw, sourceDocPath, { newLeaf: true })
+    return
+  }
   const p = peekPoint(e)
   if (!link.resolved || !link.targetDocPath) {
     void store.openLink(link.raw, sourceDocPath)
@@ -182,9 +218,9 @@ function openOutgoingPeek(link: LoreOutgoingLink, e: MouseEvent): void {
   store.openPeek({ kind: 'note', path: targetDoc }, p.x, p.y)
 }
 
-/** 本页目录点击定位：展开目标祖先、请求滚动/闪烁；阅读视图下就地切换当前条目。 */
+/** 本页目录点击定位：展开目标祖先、请求滚动/闪烁。 */
 function locateNode(uid: string): void {
-  const dp = store.state.activeDocPath
+  const dp = targetPath.value
   if (!dp) return
   const idx = store.state.indexes[dp]
   const folded = store.state.foldedByDoc[dp]
@@ -196,7 +232,7 @@ function locateNode(uid: string): void {
   store.selectNode(dp, uid, { reveal: true })
 }
 
-/** 点击关系行：与详情页同一口径的跳转。 */
+/** 点击关系行：与其它视图同一口径的跳转。 */
 function pickRelation(view: LoreRelationView | null): void {
   if (!view) return
   if (!view.resolved) {
@@ -226,8 +262,8 @@ function onHoverRelation(view: LoreRelationView | null): void {
 
 /** 打开关系面板：来源固定为当前活动节点。 */
 function openRelations(e?: MouseEvent): void {
-  const dp = store.state.activeDocPath
-  const n = store.state.activeNode
+  const dp = targetPath.value
+  const n = current.value
   if (!dp || !n) return
   const hasPoint = Boolean(e && (e.clientX || e.clientY))
   const x = hasPoint && e ? e.clientX + 8 : Math.max(8, Math.round(window.innerWidth * 0.58))
@@ -237,24 +273,25 @@ function openRelations(e?: MouseEvent): void {
 </script>
 
 <template>
-  <aside v-if="store.state.ui.linksOpen" class="rl-refs" aria-label="链接与引用">
+  <aside v-if="store.state.ui.linksOpen" class="rl-refs" :class="{ 'is-stacked': stacked }" v-label="'链接与引用'">
     <header class="rl-refs__head">
       <span class="rl-refs__title">
         <OIcon name="link" :size="14" />
-        <span>链接与引用</span>
+        <span>{{ pin ? '已固定条目' : '条目检查器' }}</span>
       </span>
+      <button type="button" class="rl-refs-pin" :disabled="!current" :aria-pressed="!!pin"
+        v-label="pin ? '取消固定条目' : '固定当前条目'" @click="togglePin">{{ pin ? '取消固定' : '固定' }}</button>
       <button
         type="button"
         class="rl-icon-btn"
-        title="关闭链接与引用"
-        aria-label="关闭链接与引用"
+        v-label="'关闭链接与引用'"
         @click="close"
       >
         <OIcon name="close" :size="14" />
       </button>
     </header>
 
-    <nav class="rl-refs__tabs" aria-label="引用面板">
+    <nav class="rl-refs__tabs" v-label="'引用面板'">
       <button
         v-for="t in tabs"
         :key="t.id"
@@ -265,17 +302,27 @@ function openRelations(e?: MouseEvent): void {
         @click="switchTab(t.id)"
       >
         <span>{{ t.label }}</span>
-        <small>{{ t.count }}</small>
+        <small v-if="t.count">{{ t.count }}</small>
       </button>
     </nav>
 
-    <div class="rl-refs__scroll">
+    <Inspector v-if="tab === 'overview' && current" :key="current.docPath + '#' + current.uid"
+      :target="current" :target-relations="relations" embedded @collapse="close" />
+    <div v-else class="rl-refs__scroll" :key="tab">
+      <div v-if="current" class="rl-refs-context">
+        <strong :aria-description="current.text">{{ current.text || '未命名节点' }}</strong>
+        <div v-if="current.tags.length" class="rl-refs-tags">
+          <button v-for="tag in current.tags" :key="tag" type="button"
+            :aria-description="'筛选标签 ' + tag" @click="store.setSearchQuery(store.state.searchQuery === '#' + tag ? '' : '#' + tag)">#{{ tag }}</button>
+        </div>
+      </div>
       <!-- 反向链接 -->
-      <template v-if="tab === 'backlinks'">
+      <p v-if="tab === 'overview'" class="rl-refs__empty">选择一个条目查看概览</p>
+      <template v-else-if="tab === 'backlinks'">
         <p class="rl-refs__caption">
           <span class="rl-refs__caption-text">引用「{{ backlinkTargetTitle.slice(0, 20) }}」</span>
-          <span v-if="backlinks.length" class="rl-refs__stat">
-            {{ backlinks.length }} 处 · {{ backlinkSourceCount }} 个来源
+          <span v-if="totalLinks" class="rl-refs__stat">
+            {{ totalLinks }} 处 · {{ backlinkSourceCount }} 个来源
           </span>
         </p>
 
@@ -285,7 +332,7 @@ function openRelations(e?: MouseEvent): void {
           type="button"
           class="rl-refs__backlink"
           :data-source="`${bl.kind}:${bl.sourceDocPath}#${bl.sourceUid}`"
-          :title="`${bl.sourceDocPath} · ${bl.sourceText || bl.excerpt}`"
+          :aria-description="`${bl.sourceDocPath} · ${bl.sourceText || bl.excerpt}`"
           @click="openBacklinkPeek(bl, $event)"
         >
           <span class="rl-refs__backlink-path">
@@ -294,7 +341,16 @@ function openRelations(e?: MouseEvent): void {
           </span>
           <span class="rl-refs__backlink-text">{{ bl.excerpt || bl.sourceText || '（无摘录）' }}</span>
         </button>
-        <p v-if="!backlinks.length" class="rl-refs__empty">
+        <button v-for="(hit,i) in externalSources" :key="hit.path + ':' + i" type="button"
+          class="rl-refs__backlink" :aria-description="hit.path + ' · 在新标签页打开来源'"
+          @click="host.openCitation(hit.path, hit.line)">
+          <span class="rl-refs__backlink-path">
+            <OIcon name="file-text" :size="12" />
+            <span class="rl-refs__backlink-path-text">{{ shortPath(hit.path) }}</span>
+          </span>
+          <span class="rl-refs__backlink-text">第 {{ hit.line + 1 }} 行 · {{ hit.text }}</span>
+        </button>
+        <p v-if="!totalLinks" class="rl-refs__empty">
           还没有内容链接到这里。<br />在其他节点输入 [[ 即可建立引用。
         </p>
 
@@ -308,7 +364,7 @@ function openRelations(e?: MouseEvent): void {
           type="button"
           class="rl-refs__outgoing"
           :class="{ 'is-unresolved': !link.resolved }"
-          :title="outgoingTitleAttr(link)"
+          :aria-description="outgoingTitleAttr(link)"
           @click="openOutgoingPeek(link, $event)"
         >
           <OIcon name="link" :size="12" />
@@ -330,9 +386,9 @@ function openRelations(e?: MouseEvent): void {
           :key="item.uid"
           type="button"
           class="rl-refs__toc-item"
-          :class="{ 'is-active': store.state.activeUid === item.uid, 'is-heading': item.isHeading }"
+          :class="{ 'is-active': current?.uid === item.uid, 'is-heading': item.isHeading }"
           :style="{ paddingLeft: 10 + item.depth * 12 + 'px' }"
-          :title="item.text"
+          :aria-description="item.text"
           @click="locateNode(item.uid)"
         >
           <OIcon name="caret-right" :size="11" class="rl-refs__toc-caret" />
@@ -360,8 +416,8 @@ function openRelations(e?: MouseEvent): void {
           <button
             type="button"
             class="rl-btn rl-btn--primary"
-            :disabled="!store.state.activeNode"
-            title="为当前条目建立关联关系"
+            :disabled="!current"
+            aria-description="为当前条目建立关联关系"
             @click="openRelations"
           >
             ＋ 建立关系
@@ -385,6 +441,32 @@ function openRelations(e?: MouseEvent): void {
   border-left: 1px solid var(--rl-border);
 }
 
+.rl-refs-pin {
+  margin-left: auto; background: transparent; color: var(--rl-ink-muted);
+  height: 26px; padding: 0 6px; font-size: var(--rl-fs-xs); border: 0;
+}
+.rl-refs-pin[aria-pressed=true], .rl-refs-pin:hover { color: var(--text-accent); background: var(--rl-accent-soft) }
+.rl-refs .rl-refs__tab { padding-inline: 2px; gap: 2px; white-space: nowrap }
+.rl-refs.is-stacked > :deep(.rl-inspector) { grid-area: 2 / 1 / 3 / -1 }
+.rl-refs.is-stacked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  border-left: none;
+}
+.rl-refs.is-stacked .rl-refs__head { grid-area: 1 / 2; padding: 2px 6px; background: var(--rl-bg) }
+.rl-refs.is-stacked .rl-refs__title { display: none }
+.rl-refs.is-stacked .rl-refs__tabs { grid-area: 1 / 1; padding: 2px 4px 0 }
+.rl-refs.is-stacked .rl-refs__scroll { grid-area: 2 / 1 / 3 / -1; padding-top: 6px }
+.rl-refs.is-stacked .rl-refs-context { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px }
+.rl-refs.is-stacked .rl-refs-context strong { flex: 0 1 auto; max-width: 45%; font-size: var(--rl-fs-xs) }
+.rl-refs.is-stacked .rl-refs-tags { margin: 0; max-height: none; flex: 1; overflow: visible }
+.rl-refs-context { margin-bottom: 12px; min-width: 0 }
+.rl-refs-context strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--rl-fs-m) }
+.rl-refs-tags { display: flex; flex-wrap: wrap; margin-top: 6px; gap: 2px 8px; max-height: 76px; overflow: auto }
+.rl-refs-tags button { background: transparent; border: none; color: var(--text-accent); font: var(--rl-fs-xs)/1.7 var(--rl-font-ui); height: auto; padding: 1px; white-space: normal; overflow-wrap: anywhere }
+.rl-refs-tags button:hover { text-decoration: underline }
+.rl-refs button { box-shadow: none }
 .rl-refs__head {
   flex: none;
   display: flex;
@@ -433,7 +515,7 @@ function openRelations(e?: MouseEvent): void {
 }
 
 .rl-refs__tab small {
-  color: var(--rl-text-faint);
+  color: var(--rl-text-muted);
   font-size: 10px;
   font-weight: 400;
 }
@@ -484,11 +566,14 @@ function openRelations(e?: MouseEvent): void {
 
 .rl-refs__stat {
   flex: none;
-  color: var(--rl-text-faint);
+  color: var(--rl-text-muted);
   white-space: nowrap;
 }
 
 .rl-refs__backlink {
+  height: auto;
+  align-items: stretch;
+  white-space: normal;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -521,10 +606,11 @@ function openRelations(e?: MouseEvent): void {
   gap: 4px;
   min-width: 0;
   color: var(--rl-text-muted);
-  font-size: 10.5px;
+  font-size: var(--rl-fs-xs);
 }
 
 .rl-refs__backlink-path-text {
+  display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

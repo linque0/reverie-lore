@@ -23,7 +23,8 @@
  *   不重建、不重挂 Vue 应用，也不注册任何滚动监听；onClose 时取消 rAF 并断开观察器。
  */
 
-import { ItemView, WorkspaceLeaf } from 'obsidian'
+import { WORKBENCH, Workbench } from './workbench'
+import { ItemView, WorkspaceLeaf, type Menu } from 'obsidian'
 import { createApp, type App as VueApplication } from 'vue'
 import LoreShell from './LoreShell.vue'
 import type ReverieLorePlugin from '../main'
@@ -37,6 +38,7 @@ const NARROW_VIEW_WIDTH = 1099
 
 export class LoreView extends ItemView {
   private readonly plugin: ReverieLorePlugin
+  workbench: Workbench | null = null
   private vueApp: VueApplication<Element> | null = null
   private mountEl: HTMLElement | null = null
   private resizeObserver: ResizeObserver | null = null
@@ -60,6 +62,11 @@ export class LoreView extends ItemView {
 
   getIcon(): string {
     return 'book-open'
+  }
+
+  onPaneMenu(menu: Menu, source: string): void {
+    super.onPaneMenu(menu, source)
+    this.workbench?.addSourceItems(menu)
   }
 
   async onOpen(): Promise<void> {
@@ -120,6 +127,8 @@ export class LoreView extends ItemView {
       this.plugin.logDebug?.('LoreView：未找到 src/view/lore-context.ts 的 provideLoreStore，已按未注入 store 方式挂载（阶段 0 骨架）')
     }
 
+    this.workbench = new Workbench(this.app, store, () => this.plugin.newLoreDocument(), () => this.plugin.quickSwitch())
+    app.provide(WORKBENCH, this.workbench)
     app.mount(mountEl)
     this.vueApp = app
 
@@ -131,6 +140,7 @@ export class LoreView extends ItemView {
 
   async onClose(): Promise<void> {
     this.disposed = true
+    this.workbench = null
     this.teardownResizeHandling()
 
     const app = this.vueApp

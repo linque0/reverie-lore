@@ -217,6 +217,9 @@ if (stylesCss != null) {
   if (/data-skin/.test(stylesCss)) {
     fail('dist/styles.css 残留桌面端皮肤选择器 data-skin')
   }
+  for (const selector of ['.rl-nav-pane', '.rl-row__guide', '.rl-write-toolbar', '.rl-inspector', '.rl-refs__head', '.rl-tm-node']) {
+    if (!stylesCss.includes(`:where(${selector})`)) fail(`dist/styles.css 缺少共享样式 ${selector}`)
+  }
   pass(`dist/styles.css 校验通过（${sizeKb} KB，.rl- 命名空间 + 主题变量）`)
 }
 

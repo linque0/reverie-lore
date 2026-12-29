@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 视觉导图容器（MapView）—— 仅「层级导图」（原版「关系星系」不在插件范围内）。
  *
- * 结构：工具栏（模式 / 单侧-双侧排布 / 折线-曲线连线 / 按层级折叠 / 缩放百分比 / 适应视图 / 聚焦当前 / 内联编辑提示）
- *       + 层级导图画布（TreeMap） + 右侧条目摘要列（Inspector，可收起为 40px 细轨）。
+ * 结构：工具栏（模式 / 单侧-双侧排布 / 折线-曲线连线 / 按层级折叠 / 缩放百分比 / 适应视图 / 聚焦当前 / 条目摘要）
+ *       + 层级导图画布（TreeMap） + 右侧条目摘要列（Inspector，窄屏使用覆盖层）。
  *
  * 状态读取：`state.view`、`state.status/error/saveError/conflict`、`state.activeDoc/activeIndex/activeUid`、
  * `state.ui.treeDirection/treeEdgeStyle`。视图/缩放/折叠的持久化由 TreeMap 经 store 动作完成（`setMapViewport`、
@@ -13,7 +14,8 @@
  * 工具栏命令经模板 ref 调用 TreeMap 暴露的局部操作方法（不涉及全局状态）。
  */
 
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { WORKBENCH } from './workbench'
+import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { useLoreStore } from './lore-context'
 import TreeMap from './TreeMap.vue'
 import Inspector from './Inspector.vue'
@@ -32,11 +34,22 @@ const store = useLoreStore()
 const treeMapRef = ref<InstanceType<typeof TreeMap> | null>(null)
 
 const zoomPercent = ref(100)
+const miniOpen = ref(false)
 const focusState = ref<FocusInfo>({ focused: false, uid: null })
 const foldInfo = ref<FoldInfo>({ maxDepth: 1, level: Infinity })
 const foldMenuOpen = ref(false)
 const foldWrap = ref<HTMLElement | null>(null)
-const inspectorCollapsed = ref(false)
+const focused = inject(WORKBENCH)!.focused
+const inspectorOpen = ref(false)
+const inspectorVisible = computed(() => inspectorOpen.value && !focused.value && !store.state.ui.linksOpen)
+function toggleInspector(): void {
+  const show = !inspectorVisible.value
+  if (show) {
+    focused.value = false
+    store.setLinksOpen(false)
+  }
+  inspectorOpen.value = show
+}
 
 /* ------------------------------ 派生状态 ------------------------------ */
 
@@ -47,8 +60,6 @@ const activeDoc = computed(() => store.state.activeDoc)
 const activeUid = computed(() => store.state.activeUid)
 const direction = computed(() => store.state.ui.treeDirection)
 const edgeStyle = computed(() => store.state.ui.treeEdgeStyle)
-const saveError = computed(() => store.state.saveError)
-const conflict = computed(() => store.state.conflict)
 const errorText = computed(() => store.state.error ?? '')
 
 const isLoading = computed(() => status.value === 'idle' || status.value === 'loading')
@@ -78,7 +89,7 @@ const focusHint = computed(() => {
   if (focusActiveHere.value) return '退出聚焦，回到设定集总览'
   return '把当前条目提升为中心卡片，聚焦它的子条目'
 })
-const editHint = '双击卡片或按 Enter / F2 编辑；编辑时 Ctrl+Enter 完成、Esc 取消；拖拽卡片侧边圆点可重排或重挂（前 / 后 / 内部）。'
+
 
 /* ------------------------------ 工具栏动作 ------------------------------ */
 
@@ -136,22 +147,6 @@ function retryLoad(): void {
   void store.reload()
 }
 
-function retrySave(): void {
-  void store.save()
-}
-
-function resolveConflict(choice: 'reload' | 'overwrite'): void {
-  void store.resolveConflict(choice)
-}
-
-function collapseInspector(): void {
-  inspectorCollapsed.value = true
-}
-
-function expandInspector(): void {
-  inspectorCollapsed.value = false
-}
-
 /* ------------------------------ 子组件事件 ------------------------------ */
 
 function onZoomChange(percent: number): void {
@@ -177,7 +172,7 @@ watch(
 </script>
 
 <template>
-  <div class="rl-map" :data-view="view" aria-label="视觉导图">
+  <div class="rl-map" :data-view="view" v-label="'视觉导图'">
     <!-- 载入中 -->
     <div v-if="isLoading" class="rl-map__state is-loading" role="status" aria-live="polite">
       <span class="rl-map__spinner" aria-hidden="true" />
@@ -208,53 +203,16 @@ watch(
 
     <!-- 导图主体 -->
     <template v-else>
-      <!-- 错误提示条：外部修改冲突 / 写回失败（不遮挡工具栏与画布） -->
-      <div v-if="conflict || saveError" class="rl-map__banners">
-        <div v-if="conflict" class="rl-map__banner is-warn" role="alert">
-          <span class="rl-map__banner-text">
-            「{{ conflict.docPath }}」在外部被修改，存在写入冲突；本地修改尚未覆盖磁盘。
-          </span>
-          <button class="rl-map__banner-btn" type="button" @click="resolveConflict('reload')">重新载入</button>
-          <button class="rl-map__banner-btn is-primary" type="button" @click="resolveConflict('overwrite')">以本地覆盖</button>
-        </div>
-        <div v-if="saveError" class="rl-map__banner is-error" role="alert">
-          <span class="rl-map__banner-text">写回失败：{{ saveError }}</span>
-          <button class="rl-map__banner-btn" type="button" @click="retrySave">重试保存</button>
-          <button class="rl-map__banner-btn" type="button" @click="store.dismissSaveError()">忽略</button>
-        </div>
-      </div>
-
       <!-- 工具栏 -->
-      <div class="rl-map__toolbar" role="toolbar" aria-label="视觉导图工具栏">
-        <span
-          class="rl-map__mode"
-          role="tab"
-          aria-selected="true"
-          title="视觉导图：仅层级导图（原版「关系星系」不在插件范围内）"
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="2.5" y="9.5" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.7" />
-            <rect x="16.5" y="3" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.7" />
-            <rect x="16.5" y="16" width="5" height="5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.7" />
-            <path
-              d="M7.5 12h3.5c1.6 0 2-4.5 3.5-4.5h2M11 12c1.6 0 2 6.5 3.5 6.5h2"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-            />
-          </svg>
-          层级导图
-        </span>
-
+      <div class="rl-map__toolbar" role="toolbar" v-label="'视觉导图工具栏'">
         <!-- 排布模式（单侧 / 双侧） -->
-        <div class="rl-map__group" role="group" aria-label="分支排布">
+        <div class="rl-map__group" role="group" v-label="'分支排布'">
           <button
             class="rl-map__btn"
             :class="{ 'is-active': direction === 'single' }"
             type="button"
             :aria-pressed="direction === 'single'"
-            title="单侧排布：所有分支位于中心卡片右侧"
+            v-label="'单侧排布：所有分支位于中心卡片右侧'"
             @click="store.setTreeDirection('single')"
           >单侧</button>
           <button
@@ -262,19 +220,19 @@ watch(
             :class="{ 'is-active': direction === 'double' }"
             type="button"
             :aria-pressed="direction === 'double'"
-            title="双侧排布：根条目交替分布于中心卡片左右两侧"
+            v-label="'双侧排布：根条目交替分布于中心卡片左右两侧'"
             @click="store.setTreeDirection('double')"
           >双侧</button>
         </div>
 
         <!-- 连线样式（肘形 / 曲线） -->
-        <div class="rl-map__group" role="group" aria-label="连线样式">
+        <div class="rl-map__group" role="group" v-label="'连线样式'">
           <button
             class="rl-map__btn"
             :class="{ 'is-active': edgeStyle === 'elbow' }"
             type="button"
             :aria-pressed="edgeStyle === 'elbow'"
-            title="肘形连线"
+            v-label="'肘形连线'"
             @click="store.setTreeEdgeStyle('elbow')"
           >折线</button>
           <button
@@ -282,7 +240,7 @@ watch(
             :class="{ 'is-active': edgeStyle === 'curve' }"
             type="button"
             :aria-pressed="edgeStyle === 'curve'"
-            title="贝塞尔曲线连线"
+            v-label="'贝塞尔曲线连线'"
             @click="store.setTreeEdgeStyle('curve')"
           >曲线</button>
         </div>
@@ -295,13 +253,13 @@ watch(
             type="button"
             aria-haspopup="menu"
             :aria-expanded="foldMenuOpen"
-            title="按层级折叠或展开（与节点大纲共用折叠状态）"
+            v-label="'按层级折叠或展开（与节点大纲共用折叠状态）'"
             @click="toggleFoldMenu"
           >
             折叠：{{ foldLabel }}
             <span class="rl-map__caret" aria-hidden="true">▾</span>
           </button>
-          <div v-if="foldMenuOpen" class="rl-map__fold-menu" role="menu" aria-label="按层级折叠展开">
+          <div v-if="foldMenuOpen" class="rl-map__fold-menu" role="menu" v-label="'按层级折叠展开'">
             <button
               class="rl-map__fold-item"
               :class="{ 'is-active': foldInfo.level === 0 }"
@@ -331,47 +289,18 @@ watch(
           </div>
         </div>
 
-        <!-- 缩放百分比 -->
-        <div class="rl-map__group" role="group" aria-label="缩放">
-          <button
-            class="rl-map__btn is-square"
-            type="button"
-            title="缩小"
-            aria-label="缩小"
-            @click="treeMapRef?.zoomOut()"
-          >−</button>
-          <button
-            class="rl-map__btn is-zoom"
-            type="button"
-            title="恢复 100% 并居中当前条目（或中心卡片）"
-            @click="treeMapRef?.zoomReset()"
-          >{{ zoomPercent }}%</button>
-          <button
-            class="rl-map__btn is-square"
-            type="button"
-            title="放大"
-            aria-label="放大"
-            @click="treeMapRef?.zoomIn()"
-          >+</button>
-        </div>
-
-        <button
-          class="rl-map__btn"
-          type="button"
-          title="适应视图：完整显示当前导图范围"
-          @click="treeMapRef?.fitAll()"
-        >适应视图</button>
         <button
           class="rl-map__btn"
           :class="{ 'is-active': focusActiveHere }"
           type="button"
           :disabled="!activeUid"
-          :title="focusHint"
+          v-label="focusHint"
           :aria-pressed="focusActiveHere"
           @click="onFocusClick"
         >{{ focusLabel }}</button>
 
-        <span class="rl-map__hint" :title="editHint">双击卡片编辑 · Ctrl+Enter 完成 · Esc 取消 · 拖拽重挂</span>
+        <button class="rl-map__btn rl-map-summary" type="button" :aria-pressed="inspectorVisible"
+          :class="{ 'is-active': inspectorVisible }" @click="toggleInspector">条目摘要</button>
       </div>
 
       <!-- 画布 + 右侧条目摘要列 -->
@@ -383,33 +312,47 @@ watch(
             @focus-change="onFocusChange"
             @fold-change="onFoldChange"
           />
+          <div class="rl-map-nav" role="group" v-label="'导图导航'">
+            <button type="button" class="rl-map__btn" :aria-pressed="miniOpen" :class="{ 'is-active': miniOpen }"
+              @click="treeMapRef?.toggleMini(); miniOpen = !miniOpen">缩略图</button>
+            <button type="button" class="rl-map__btn" @click="treeMapRef?.showCenter()">中心</button>
+            <button type="button" class="rl-map__btn" v-label="'返回上次观察位置'" @click="treeMapRef?.goPrevious()">返回</button>
+            <!-- 缩放百分比 -->
+            <div class="rl-map__group" role="group" v-label="'缩放'">
+              <button
+                class="rl-map__btn is-square"
+                type="button"
+                v-label="'缩小'"
+                @click="treeMapRef?.zoomOut()"
+              >−</button>
+              <button
+                class="rl-map__btn is-zoom"
+                type="button"
+                v-label="'恢复 100% 并居中当前条目（或中心卡片）'"
+                @click="treeMapRef?.zoomReset()"
+              >{{ zoomPercent }}%</button>
+              <button
+                class="rl-map__btn is-square"
+                type="button"
+                v-label="'放大'"
+                @click="treeMapRef?.zoomIn()"
+              >+</button>
+            </div>
+
+            <button
+              class="rl-map__btn"
+              type="button"
+              v-label="'适应视图：完整显示当前导图范围'"
+              @click="treeMapRef?.fitAll()"
+            >适应</button>
+          </div>
           <p v-if="isEmptyDoc" class="rl-map__empty-hint" role="status">
             「{{ activeDoc?.title || '未命名设定集' }}」还没有条目：切到「节点大纲」新增或导入后，导图会自动同步。
           </p>
         </div>
 
-        <aside class="rl-map__inspector" :class="{ 'is-collapsed': inspectorCollapsed }" aria-label="条目摘要列">
-          <Inspector v-if="!inspectorCollapsed" @collapse="collapseInspector" />
-          <button
-            v-else
-            class="rl-map__rail rl-rail"
-            type="button"
-            title="展开条目摘要"
-            aria-label="展开条目摘要"
-            @click="expandInspector"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linejoin="round"
-              />
-              <circle cx="12" cy="10" r="2.4" fill="none" stroke="currentColor" stroke-width="1.7" />
-            </svg>
-            <span class="rl-map__rail-text">条目摘要</span>
-          </button>
+        <aside v-if="inspectorVisible" class="rl-map__inspector" v-label="'条目摘要列'">
+          <Inspector @collapse="inspectorOpen = false" />
         </aside>
       </div>
     </template>
@@ -418,6 +361,7 @@ watch(
 
 <style scoped>
 .rl-map {
+  container: rl-map / inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -501,57 +445,6 @@ watch(
   }
 }
 
-/* ------------------------------ 错误提示条 ------------------------------ */
-.rl-map__banners {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 10px 0;
-}
-.rl-map__banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--text-error, #c0392b) 45%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--text-error, #c0392b) 10%, var(--rl-bg, #ffffff));
-  font-size: 12px;
-  line-height: 1.5;
-}
-.rl-map__banner.is-warn {
-  border-color: color-mix(in srgb, var(--color-orange, #d35400) 48%, transparent);
-  background: color-mix(in srgb, var(--color-orange, #d35400) 10%, var(--rl-bg, #ffffff));
-}
-.rl-map__banner-text {
-  flex: 1;
-  min-width: 180px;
-  color: var(--rl-text, var(--text-normal, #222222));
-  overflow-wrap: anywhere;
-}
-.rl-map__banner-btn {
-  min-height: 24px;
-  padding: 2px 9px;
-  border: 1px solid var(--rl-border, var(--divider-color, #d0d0d0));
-  border-radius: 5px;
-  background: var(--rl-bg, var(--background-primary, #ffffff));
-  color: var(--rl-text, var(--text-normal, #222222));
-  font-family: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.rl-map__banner-btn:hover {
-  background: var(--rl-bg-hover, var(--background-modifier-hover, rgba(0, 0, 0, 0.06)));
-}
-.rl-map__banner-btn.is-primary {
-  border-color: var(--rl-accent, var(--interactive-accent, #4c6ef5));
-  color: var(--rl-accent, var(--interactive-accent, #4c6ef5));
-  font-weight: 600;
-}
-
 /* ------------------------------ 工具栏 ------------------------------ */
 .rl-map__toolbar {
   flex: none;
@@ -562,20 +455,6 @@ watch(
   padding: 8px 10px;
   border-bottom: 1px solid var(--rl-border, var(--divider-color, #d0d0d0));
   background: var(--rl-bg-secondary, var(--background-secondary, #f7f7f7));
-}
-.rl-map__mode {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 9px;
-  border: 1px solid color-mix(in srgb, var(--rl-accent, #4c6ef5) 45%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--rl-accent, #4c6ef5) 10%, var(--rl-bg, #ffffff));
-  color: var(--rl-accent, var(--interactive-accent, #4c6ef5));
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.6;
-  white-space: nowrap;
 }
 .rl-map__group {
   display: inline-flex;
@@ -648,6 +527,8 @@ watch(
   display: flex;
   flex-direction: column;
   min-width: 150px;
+  max-height: min(45vh, 340px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--rl-border, var(--divider-color, #d0d0d0));
   border-radius: 8px;
@@ -682,19 +563,9 @@ watch(
   font-size: 11px;
 }
 
-.rl-map__hint {
-  margin-left: auto;
-  color: var(--rl-text-muted, #666666);
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-
 /* ------------------------------ 主体：画布 + 摘要列 ------------------------------ */
 .rl-map__body {
+  position: relative;
   flex: 1;
   display: flex;
   min-height: 0;
@@ -736,44 +607,32 @@ watch(
   background: var(--rl-bg, var(--background-primary, #ffffff));
   transition: width 160ms ease;
 }
-.rl-map__inspector.is-collapsed {
-  width: 40px;
+.rl-map .rl-map__toolbar {
+  background: var(--rl-paper);
+  font-family: var(--rl-font-ui);
+  padding: 6px 12px;
+  border-bottom-color: var(--rl-hairline);
 }
-.rl-map__rail {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  width: 100%;
-  padding: 12px 0;
-  border: 0;
-  background: transparent;
-  color: var(--rl-text-muted, #666666);
-  font-family: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.rl-map__rail:hover {
-  background: var(--rl-bg-hover, var(--background-modifier-hover, rgba(0, 0, 0, 0.06)));
-  color: var(--rl-text, var(--text-normal, #222222));
-}
-.rl-map__rail-text {
-  writing-mode: vertical-rl;
-  letter-spacing: 0.18em;
-  white-space: nowrap;
+.rl-map .rl-map__group { border: none; background: var(--rl-paper-secondary); border-radius: var(--rl-radius-m) }
+.rl-map .rl-map__btn { box-shadow: none; font-size: var(--rl-fs-xs); border-color: transparent }
+.rl-map .rl-map__btn.is-active { background: var(--rl-accent-soft); color: var(--text-accent) }
+.rl-map-summary { margin-inline-start: auto }
+@container rl-map (max-width: 765px) {
+  .rl-map .rl-map__toolbar { padding: 5px 6px; gap: 4px }
+  .rl-map .rl-map__btn { padding-inline: 6px }
+  .rl-map .rl-map__inspector {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(320px, 94%);
+    max-width: 100%;
+    z-index: 12;
+    box-shadow: var(--rl-shadow);
+  }
+  .rl-map__fold-wrap { position: static }
+  .rl-map__toolbar { position: relative; z-index: 14 }
+  .rl-map__fold-menu { inset: 100% 6px auto auto }
 }
 
-/* 窄窗口：摘要列收窄，避免挤压画布 */
-@media (max-width: 1023px) {
-  .rl-map__inspector {
-    width: 264px;
-  }
-  .rl-map__hint {
-    display: none;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .rl-map__spinner {
     animation: none;
@@ -783,4 +642,11 @@ watch(
     transition: none;
   }
 }
+.rl-map-nav {
+  display: flex; gap: 2px; align-items: center; padding: 5px 8px; border-top: 1px solid var(--rl-hairline);
+  background: var(--rl-paper); font-family: var(--rl-font-ui); flex-wrap: wrap; justify-content: center;
+}
+.rl-map-nav .rl-map__btn { background: transparent; padding-inline: 6px }
+.rl-map .rl-map__stage { display: flex; flex-direction: column; min-height: 0 }
+.rl-map__stage :deep(.rl-tm-canvas) { position: relative; flex: 1; min-height: 0; height: auto; width: 100% }
 </style>

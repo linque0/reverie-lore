@@ -120,16 +120,15 @@ async function makeStore(): Promise<{ store: LoreStore; adapter: MemoryVaultAdap
         orphans: { nodes: {}, relations: {}, docs: {} },
       },
       ui: {
-        view: 'detail',
+        view: 'write',
         activeDocPath: DOC,
         activeBlockId: null,
         activeWeakKey: null,
         scope: 'all',
         navFold: [],
         folded: {},
-        widths: { nav: 220, list: 300, detail: 348 },
+        widths: { nav: 220, detail: 348 },
         navClosed: false,
-        listClosed: false,
         detailClosed: false,
         treeDirection: 'single',
         treeEdgeStyle: 'elbow',
@@ -151,57 +150,50 @@ async function makeStore(): Promise<{ store: LoreStore; adapter: MemoryVaultAdap
 describe('view：跨视图 reveal 消费记录', () => {
   it('跨视图切换后 reveal 保持 pending 直到新面板挂载消费；旧面板 watcher 不抢先消费', async () => {
     const { store } = await makeStore()
-    expect(store.state.view).toBe('detail')
+    expect(store.state.view).toBe('write')
     expect(isRevealPending(store)).toBe(false)
     const uid = store.state.activeUid
     expect(uid).toBe('n1')
 
-    // 1) 详情页「在条目中定位」：先 setView('write') 再 revealTick++（同一同步调用栈），
-    //    旧详情视图无消费者；新挂载的 WriteView 必须发现 pending 并消费。
-    store.selectNode(DOC, uid!, { switchView: 'write', reveal: true })
-    expect(store.state.view).toBe('write')
-    expect(isRevealPending(store)).toBe(true)
-
     const renderer = makeRenderer()
     const events: string[] = []
+
+    // 初始挂载 WriteView probe：无 pending 请求，不触发定位
     const writeRoot: HostNode = { type: 'root', parent: null, children: [] }
     const writeApp = renderer.createApp({ render: () => h(probeComponent('write', store, events)) })
     writeApp.mount(writeRoot)
     await nextTick()
-    expect(events).toEqual(['write:mount'])
-    expect(isRevealPending(store)).toBe(false)
+    expect(events).toEqual([])
 
-    // 2) 普通视图切换（tick 不变）不产生新的 pending
-    store.setView('map')
-    store.setView('write')
-    expect(isRevealPending(store)).toBe(false)
-
-    // 3) 「查看导图」：setView('map') 后 selectNode(..., { reveal:true })。
-    //    此时 WriteView 的 watcher 可能先在调度队列中执行；因 view 已是 map，它不得消费请求。
-    store.setView('map')
-    store.selectNode(DOC, uid!, { reveal: true })
+    // 1) 跨视图定位：selectNode(..., { switchView:'map', reveal:true }) 在同一同步调用栈内先改 view 再递增 tick。
+    //    旧 WriteView watcher 因 view 已是 map 不得消费请求；新挂载的 TreeMap 必须发现 pending 并消费。
+    store.selectNode(DOC, uid!, { switchView: 'map', reveal: true })
     expect(store.state.view).toBe('map')
     expect(isRevealPending(store)).toBe(true)
     await nextTick()
-    expect(events).toEqual(['write:mount']) // 旧 WriteView 未抢消费
+    expect(events).toEqual([]) // 旧 WriteView 未抢消费
     expect(isRevealPending(store)).toBe(true)
     writeApp.unmount()
 
-    // 新挂载的 TreeMap 消费 pending
     const mapRoot: HostNode = { type: 'root', parent: null, children: [] }
     const mapApp = renderer.createApp({ render: () => h(probeComponent('map', store, events)) })
     mapApp.mount(mapRoot)
     await nextTick()
-    expect(events).toEqual(['write:mount', 'map:mount'])
+    expect(events).toEqual(['map:mount'])
     expect(isRevealPending(store)).toBe(false)
 
-    // 4) 同视图（已挂载）reveal → watcher 正常触发并标记消费
+    // 2) 普通视图切换（tick 不变）不产生新的 pending
+    store.setView('write')
+    store.setView('map')
+    expect(isRevealPending(store)).toBe(false)
+
+    // 3) 同视图（已挂载）reveal → watcher 正常触发并标记消费
     store.selectNode(DOC, 'n2', { reveal: true })
     await nextTick()
-    expect(events).toEqual(['write:mount', 'map:mount', 'map:watch'])
+    expect(events).toEqual(['map:mount', 'map:watch'])
     expect(isRevealPending(store)).toBe(false)
 
-    // 5) openLocation 跨视图（Peek「进入目标」/ 历史返回）：同样保持 pending 直到新面板消费
+    // 4) openLocation 跨视图（Peek「进入目标」/ 历史返回）：同样保持 pending 直到新面板消费
     store.openLocation({ view: 'write', docPath: DOC, blockId: null, weakKey: null, uid: 'n1' })
     expect(store.state.view).toBe('write')
     expect(isRevealPending(store)).toBe(true)

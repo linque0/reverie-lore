@@ -73,7 +73,7 @@ export interface LoreSettings {
   /** 每篇笔记撤销历史上限（默认 60）。 */
   historyLimit: number
   /** 工作台首次打开时的默认视图。 */
-  defaultView: 'write' | 'detail' | 'map'
+  defaultView: 'write' | 'map' | 'orbit'
   /** 层级导图默认布局方向。 */
   defaultTreeDirection: 'single' | 'double'
   /** 层级导图默认连线样式。 */
@@ -187,7 +187,7 @@ export function normalizeSettings(raw: unknown): LoreSettings {
     ),
     defaultView: pickEnum(
       source.defaultView,
-      ['write', 'detail', 'map'] as const,
+      ['write', 'map', 'orbit'] as const,
       DEFAULT_SETTINGS.defaultView
     ),
     defaultTreeDirection: pickEnum(
@@ -249,7 +249,7 @@ export interface ObsidianSettingTabDeps {
 export const DATA_JSON_STORAGE_NOTE =
   '设定笔记是唯一真源：正文、层级与块 ID 都保存在仓库的 Markdown 笔记里。' +
   '插件只在 .obsidian/plugins/reverie-lore/data.json 保存 { version, settings, meta, ui }：' +
-  'settings = 本页设置；meta = 标签、权重、分类、关联关系与已删除文件的孤儿元数据；' +
+  'settings = 本页设置；meta = 标签、分类、关联关系与已删除文件的孤儿元数据；' +
   'ui = 当前视图、激活条目、折叠、列宽、滚动位置与导图视口。' +
   '首次写回某篇笔记前，原文快照保存到插件目录下的备份子目录（默认 backups）。'
 
@@ -335,12 +335,12 @@ export function createLoreSettingTab(
       )
       new Setting(containerEl)
         .setName('默认视图')
-        .setDesc('工作台首次打开（或 ui 状态缺省）时显示的视图：节点大纲 / 阅读视图 / 视觉导图。')
+        .setDesc('工作台首次打开（或 ui 状态缺省）时显示的视图：节点大纲 / 视觉导图。')
         .addDropdown((dropdown) =>
           dropdown
             .addOption('write', '节点大纲')
-            .addOption('detail', '阅读视图')
             .addOption('map', '视觉导图')
+            .addOption('orbit', '关系图谱')
             .setValue(this.currentSettings().defaultView)
             .onChange((value) => {
               void this.commit({ defaultView: value as LoreSettings['defaultView'] })

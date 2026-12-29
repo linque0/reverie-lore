@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 左侧设定目录（NavPane，零 props 容器，契约见 docs/CONTRACTS.md 5.1 / 6.3）。
  *
@@ -13,8 +14,7 @@
  * - 两段式「收起无关分支」→ `store.collapseNavUnrelated(docPath)`；
  * - 拖拽：拖到根区（「全部条目」/ 空白处）→ 归根；拖到设定集标题 → 文档级追加位；
  *   拖到 hoist 当前条目 → 成为其子节点；行内落点由 NavNode 处理；
- * - 右键：`ContextMenu.vue` 存在时调用 `store.openContextMenu({ anchor:'nav', ... })`；
- *   缺失时用内置最小菜单（FloatingLayer 包裹）提供 聚焦分支 / 目录下钻 / 返回完整目录 / 新建 / 打开阅读 / 标签 / 删除。
+ * - 目录右键和行尾更多使用同一份情境菜单，按目标文档操作。
  */
 
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
@@ -24,8 +24,9 @@ import type { LoreDocument, LoreNode, LoreNodeIndex, LoreSearchHit } from '../co
 import { lorePath, nodeUiKey } from '../core/tree'
 import { highlightSegments } from '../core/search'
 import { tagColor } from '../core/tags'
+import { WORKBENCH } from './workbench'
+import { findLoreEditor, revealAndFocusLoreRow } from './InlineRichText.vue'
 import NavNode from './NavNode.vue'
-import FloatingLayer from './components/FloatingLayer.vue'
 
 defineOptions({ name: 'NavPane' })
 
@@ -54,12 +55,8 @@ function resolveLoreStore(): LoreStore | null {
   return null
 }
 
-/* ------------------------------ 全局右键菜单是否已交付 ------------------------------ */
-
-const globalMenuModules = import.meta.glob(['./ContextMenu.vue', './overlays/ContextMenu.vue'])
-const hasGlobalContextMenu = Object.keys(globalMenuModules).length > 0
-
 const store = resolveLoreStore()
+const host = inject(WORKBENCH)!
 
 const emit = defineEmits<{
   (e: 'collapse'): void
@@ -176,8 +173,8 @@ function drillTo(uid: string): void {
 
 function focusActiveBranch(): void {
   if (!store || !activeDocPath.value || !activeUid.value) return
-  store.setScope('set')
-  store.setNavFocus(activeDocPath.value, activeUid.value)
+  host.enterBranch(activeDocPath.value, activeUid.value)
+  emit('pick', activeDocPath.value, activeUid.value)
 }
 
 function drillActive(): void {
@@ -233,6 +230,7 @@ function toggleDoc(docPath: string): void {
 
 function pickDoc(doc: LoreDocument): void {
   if (!store) return
+  host.clearBranch()
   store.selectDocument(doc.docPath)
   emit('pick', doc.docPath, null)
 }
@@ -255,7 +253,7 @@ function createRoot(docPath?: string): void {
   if (!store) return
   const targetDoc = docPath ?? activeDocPath.value ?? docs.value[0]?.docPath ?? null
   if (!targetDoc || !store.state.docsByPath[targetDoc]) return
-  const uid = store.addRoot(targetDoc, '')
+  const uid = docPath ? store.addRoot(targetDoc, '') : host.append(targetDoc)
   if (!uid) return
   if (store.state.searchQuery) store.clearSearch()
   if (store.state.activeDocPath !== targetDoc) store.selectDocument(targetDoc)
@@ -375,6 +373,15 @@ function hitSegments(text: string) {
   return highlightSegments(text || '未命名节点', tokens.value)
 }
 
+function annotationPreview(note?: string) {
+  if (!note) return ''
+  const lower = note.toLowerCase()
+  const hits = tokens.value.map(token => lower.indexOf(token)).filter(i => i >= 0)
+  if (!hits.length) return ''
+  const start = Math.max(0, Math.min(...hits) - 8)
+  return (start ? '…' : '') + note.slice(start, start + 64) + (note.length > start + 64 ? '…' : '')
+}
+
 function hitTagStyle(tag: string, isHit: boolean): Record<string, string> {
   const color = tagColor(tag)
   return isHit
@@ -421,197 +428,47 @@ function onSearchKeydown(e: KeyboardEvent): void {
   } else if (e.key === 'Enter') {
     e.preventDefault()
     const hit = hits.value[searchCursor.value] || hits.value[0]
-    if (hit) pickHit(hit)
+    if (!hit) return
+    pickHit(hit)
+    if (store?.state.view !== 'write' || hit.node.blockType === 'image') return
+    void nextTick(async () => {
+      if (store.state.activeDocPath !== hit.docPath || store.state.activeUid !== hit.node.uid) return
+      await revealAndFocusLoreRow(hit.node.uid, 'end')
+      if (!hit.node.annotation) return
+      const text = hit.node.annotation.toLowerCase()
+      const token = tokens.value.find(t => text.includes(t) && !hit.node.text.toLowerCase().includes(t))
+      const note = findLoreEditor(hit.docPath, hit.node.uid)?.closest('.rl-row__editor')?.querySelector('textarea')
+      if (note && token) {
+        note.focus({ preventScroll: true })
+        note.setSelectionRange(text.indexOf(token), text.indexOf(token) + token.length)
+      }
+    })
   }
 }
 
-/* ------------------------------ 右键菜单（全局 / 内置降级） ------------------------------ */
+/* ------------------------------ 目录菜单 ------------------------------ */
 
 interface MenuPayload {
   docPath: string
   uid: string
   event: MouseEvent
-  /** true = 行尾「⋯」目录操作按钮：始终使用内置目录菜单（聚焦 / 下钻 / 返回完整目录等）。 */
   viaMore?: boolean
+  folded?: boolean
 }
 
-interface FallbackMenuState {
-  docPath: string
-  uid: string | null
-  x: number
-  y: number
-}
-
-const fallbackMenu = ref<FallbackMenuState | null>(null)
-const menuConfirm = ref(false)
-
-function clampMenuPos(clientX: number, clientY: number, width = 216, height = 300): { x: number; y: number } {
-  const vw = typeof window === 'undefined' ? 1280 : window.innerWidth
-  const vh = typeof window === 'undefined' ? 800 : window.innerHeight
-  const x = Math.min(Math.max(8, vw - width - 8), Math.max(8, clientX || 12))
-  const y = Math.min(Math.max(8, vh - height - 8), Math.max(8, clientY || 12))
-  return { x, y }
-}
-
-function openNodeMenu(payload: MenuPayload): void {
-  if (!store) return
-  const { x, y } = clampMenuPos(payload.event.clientX, payload.event.clientY)
-  // 右键（非 ⋯ 按钮）且全局右键菜单已交付 → 走 store.openContextMenu（契约 5.1）；
-  // 全局菜单不含目录专属的聚焦 / 下钻动作，因此「⋯」目录操作按钮始终打开内置目录菜单。
-  if (hasGlobalContextMenu && !payload.viaMore) {
-    store.openContextMenu({
-      x,
-      y,
-      target: {
-        anchor: 'nav',
-        docPath: payload.docPath,
-        nodeUid: payload.uid,
-        selectedUids: [payload.uid],
-      },
-    })
-    return
-  }
-  menuConfirm.value = false
-  fallbackMenu.value = { docPath: payload.docPath, uid: payload.uid, x, y }
+function openNodeMenu({ docPath, uid, event, viaMore, folded }: MenuPayload): void {
+  const rect = viaMore ? (event.currentTarget as HTMLElement | null)?.getBoundingClientRect() : null
+  store?.openContextMenu({
+    x: rect?.left ?? event.clientX, y: rect ? rect.bottom + 4 : event.clientY,
+    target: { anchor: 'nav', viewId: host.id, docPath, nodeUid: uid, selectedUids: [uid], navFolded: folded },
+  })
 }
 
 function openDocMenu(doc: LoreDocument, event: MouseEvent): void {
-  if (!store) return
-  const { x, y } = clampMenuPos(event.clientX, event.clientY, 216, 160)
-  if (hasGlobalContextMenu) {
-    store.openContextMenu({
-      x,
-      y,
-      target: { anchor: 'nav', docPath: doc.docPath, nodeUid: null, selectedUids: [] },
-    })
-    return
-  }
-  menuConfirm.value = false
-  fallbackMenu.value = { docPath: doc.docPath, uid: null, x, y }
-}
-
-function closeFallback(): void {
-  fallbackMenu.value = null
-  menuConfirm.value = false
-}
-
-function onFallbackMove(x: number, y: number): void {
-  if (!fallbackMenu.value) return
-  fallbackMenu.value = { ...fallbackMenu.value, x, y }
-}
-
-function menuNode(): LoreNode | null {
-  const m = fallbackMenu.value
-  if (!m || !m.uid || !store) return null
-  return store.getNode(m.docPath, m.uid)
-}
-
-function menuNodeTitle(): string {
-  const n = menuNode()
-  if (!n) return '未命名节点'
-  const text = String(n.text || '').trim()
-  return (text || ((n.images?.length ?? 0) > 0 ? '（图片）' : '未命名节点')).slice(0, 24)
-}
-
-function menuDocTitle(): string {
-  const m = fallbackMenu.value
-  if (!m) return ''
-  return store?.state.docsByPath[m.docPath]?.title ?? m.docPath
-}
-
-function isMenuDocFolded(): boolean {
-  const m = fallbackMenu.value
-  if (!m) return false
-  return navFoldKeys.value.has(m.docPath)
-}
-
-function menuFocusBranch(): void {
-  const m = fallbackMenu.value
-  if (!m || !m.uid || !store) return
-  store.setScope('set')
-  store.setNavFocus(m.docPath, m.uid)
-  store.selectNode(m.docPath, m.uid, { reveal: true })
-  emit('pick', m.docPath, m.uid)
-  closeFallback()
-}
-
-function menuDrillDown(): void {
-  const m = fallbackMenu.value
-  if (!m || !m.uid || !store) return
-  store.setNavFocus(m.docPath, m.uid)
-  closeFallback()
-}
-
-function menuExitDrill(): void {
-  exitFocus()
-  closeFallback()
-}
-
-function menuAddChild(): void {
-  const m = fallbackMenu.value
-  if (!m || !m.uid || !store) return
-  const uid = store.addChild(m.docPath, m.uid, '')
-  if (uid) {
-    revealInNav(m.docPath, uid)
-    store.selectNode(m.docPath, uid, { reveal: true })
-    emit('pick', m.docPath, uid)
-  }
-  closeFallback()
-}
-
-function menuAddSibling(): void {
-  const m = fallbackMenu.value
-  if (!m || !m.uid || !store) return
-  const uid = store.addSibling(m.docPath, m.uid, 'after', '')
-  if (uid) {
-    revealInNav(m.docPath, uid)
-    store.selectNode(m.docPath, uid, { reveal: true })
-    emit('pick', m.docPath, uid)
-  }
-  closeFallback()
-}
-
-function menuOpenDetail(): void {
-  const m = fallbackMenu.value
-  if (!m || !m.uid || !store) return
-  store.selectNode(m.docPath, m.uid, { switchView: 'detail', reveal: false })
-  closeFallback()
-}
-
-function menuEditTags(): void {
-  const m = fallbackMenu.value
-  if (!m || !m.uid || !store) return
-  store.openTagPanel({ docPath: m.docPath, uid: m.uid }, m.x + 12, m.y + 12)
-  closeFallback()
-}
-
-function menuDelete(): void {
-  const m = fallbackMenu.value
-  if (!m || !m.uid || !store) return
-  store.deleteNode(m.docPath, m.uid)
-  closeFallback()
-}
-
-function menuNewRoot(): void {
-  const m = fallbackMenu.value
-  if (!m || !store) return
-  createRoot(m.docPath)
-  closeFallback()
-}
-
-function menuToggleDoc(): void {
-  const m = fallbackMenu.value
-  if (!m || !store) return
-  store.toggleNavDocFold(m.docPath)
-  closeFallback()
-}
-
-function menuSelectDoc(): void {
-  const m = fallbackMenu.value
-  if (!m || !store) return
-  store.selectDocument(m.docPath)
-  emit('pick', m.docPath, null)
-  closeFallback()
+  store?.openContextMenu({
+    x: event.clientX, y: event.clientY,
+    target: { anchor: 'nav', viewId: host.id, docPath: doc.docPath, nodeUid: null, selectedUids: [] },
+  })
 }
 
 /* ------------------------------ 拖拽归根 / 入分支（容器级落点） ------------------------------ */
@@ -818,7 +675,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <nav class="rl-nav-pane" aria-label="设定目录">
+  <nav class="rl-nav-pane" v-label="'设定目录'">
     <!-- 页头 -->
     <div class="rl-nav-pane__head">
       <svg class="rl-nav-pane__head-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
@@ -834,8 +691,7 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="rl-nav-pane__icon-btn rl-nav-pane__collapse"
-        title="收起设定目录"
-        aria-label="收起设定目录"
+        v-label="'收起设定目录'"
         @click="emit('collapse')"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
@@ -862,8 +718,8 @@ onBeforeUnmount(() => {
         class="rl-nav-pane__search-input"
         type="search"
         :value="query"
-        placeholder="搜索节点、标签…"
-        aria-label="搜索节点或标签"
+        placeholder="搜索节点或输入 #标签…"
+        v-label="'搜索节点或标签'"
         autocomplete="off"
         spellcheck="false"
         @input="onSearchInput"
@@ -873,8 +729,7 @@ onBeforeUnmount(() => {
         v-if="query"
         type="button"
         class="rl-nav-pane__search-clear"
-        title="清除筛选 (Esc)"
-        aria-label="清除筛选"
+        v-label="'清除筛选'"
         @click.stop.prevent="clearSearch(true)"
       >
         <svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true">
@@ -884,23 +739,23 @@ onBeforeUnmount(() => {
     </label>
 
     <!-- 范围切换 -->
-    <div class="rl-nav-pane__scope" role="tablist" aria-label="目录范围">
+    <div class="rl-nav-pane__scope" role="tablist" v-label="'目录范围'">
       <button
         type="button"
         role="tab"
         class="rl-nav-pane__scope-btn"
         :class="{ 'is-active': scope === 'set' }"
         :aria-selected="scope === 'set'"
-        title="只看当前设定集"
+        aria-description="只看当前设定集"
         @click="setScope('set')"
-      >世界设定</button>
+      >当前设定集</button>
       <button
         type="button"
         role="tab"
         class="rl-nav-pane__scope-btn"
         :class="{ 'is-active': scope === 'all', 'is-drag-over': rootDropActive }"
         :aria-selected="scope === 'all'"
-        title="显示全部设定集（可拖到此处归根）"
+        aria-description="显示全部设定集（可拖到此处归根）"
         @click="setScope('all')"
         @dragover="onScopeDragOver"
         @dragleave="onScopeDragLeave"
@@ -931,7 +786,7 @@ onBeforeUnmount(() => {
           <button type="button" class="rl-nav-pane__text-btn" @click="clearSearch(false)">清除筛选</button>
         </div>
 
-        <div v-if="hits.length" class="rl-nav-results" role="listbox" aria-label="设定检索结果">
+        <div v-if="hits.length" class="rl-nav-results" role="listbox" v-label="'设定检索结果'">
           <button
             v-for="(hit, idx) in visibleHits"
             :key="hitKey(hit)"
@@ -941,7 +796,7 @@ onBeforeUnmount(() => {
             :class="{ 'is-active': hitIsActive(hit), 'is-kb-active': searchCursor === idx }"
             :aria-selected="hitIsActive(hit)"
             :data-hit-index="idx"
-            :title="hit.node.text || '未命名节点'"
+            :aria-description="hit.node.text || '未命名节点'"
             @click="pickHit(hit)"
             @mouseenter="searchCursor = idx"
           >
@@ -951,6 +806,10 @@ onBeforeUnmount(() => {
                 <template v-else>{{ seg.text }}</template>
               </template>
             </strong>
+            <span v-if="annotationPreview(hit.node.annotation)" class="rl-nav-hit__annotation">
+              批注 · <template v-for="(seg, i) in hitSegments(annotationPreview(hit.node.annotation))" :key="i"><mark
+                v-if="seg.mark" class="rl-nav-mark">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template>
+            </span>
             <span v-if="hitContext(hit)" class="rl-nav-hit__path">{{ hitContext(hit) }}</span>
             <span v-if="hit.tags.length" class="rl-nav-hit__tags">
               <span
@@ -981,7 +840,7 @@ onBeforeUnmount(() => {
               <small class="rl-nav-pane__hint">保留祖先上下文 · ↑↓ 选择 · Enter 打开 · Esc 清除</small>
             </span>
           </div>
-          <div class="rl-nav-tree" role="tree" aria-label="命中条目路径">
+          <div class="rl-nav-tree" role="tree" v-label="'命中条目路径'">
             <template v-for="section in searchDocSections" :key="`hit-doc:${section.doc.docPath}`">
               <div class="rl-nav-doc__caption">{{ section.doc.title }}</div>
               <NavNode
@@ -1003,16 +862,14 @@ onBeforeUnmount(() => {
       <template v-else>
         <div class="rl-nav-pane__section-label">
           <span class="rl-nav-pane__section-title">
-            {{ scope === 'all' ? '设定集列表' : '条目目录' }}
-            <em class="rl-nav-pane__count">{{ docSections.length }}</em>
+            {{ scope === 'all' ? '设定集' : '条目目录' }}
           </span>
           <span class="rl-nav-pane__actions">
             <button
               type="button"
               class="rl-nav-pane__icon-btn"
               :disabled="!activeUid || !activeDocPath || !!focus"
-              title="聚焦当前条目所在分支"
-              aria-label="聚焦当前条目所在分支"
+              v-label="'聚焦当前条目所在分支'"
               @click="focusActiveBranch"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
@@ -1030,8 +887,7 @@ onBeforeUnmount(() => {
               type="button"
               class="rl-nav-pane__icon-btn"
               :disabled="!activeUid || !activeDocPath || !!focus"
-              title="在当前条目处下钻目录"
-              aria-label="在当前条目处下钻目录"
+              v-label="'在当前条目处下钻目录'"
               @click="drillActive"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
@@ -1049,8 +905,7 @@ onBeforeUnmount(() => {
               type="button"
               class="rl-nav-pane__icon-btn"
               :disabled="!collapseTargetDoc"
-              title="收起无关分支（再次点击全部折叠）"
-              aria-label="收起无关分支"
+              v-label="'收起无关分支（再次点击全部折叠）'"
               @click="collapseUnrelated"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
@@ -1075,8 +930,7 @@ onBeforeUnmount(() => {
               type="button"
               class="rl-nav-pane__icon-btn"
               :disabled="!docs.length"
-              :title="focus ? '在聚焦分支下新建子条目' : '新建顶层条目'"
-              :aria-label="focus ? '在聚焦分支下新建子条目' : '新建顶层条目'"
+              v-label="focus ? '在聚焦分支下新建子条目' : '新建顶层条目'"
               @click="createInScope"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
@@ -1093,8 +947,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="rl-nav-hoist__icon"
-                title="返回上一级"
-                aria-label="返回上一级"
+                v-label="'返回上一级'"
                 @click="stepUpFocus"
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
@@ -1108,14 +961,14 @@ onBeforeUnmount(() => {
                   />
                 </svg>
               </button>
-              <div class="rl-nav-hoist__crumbs" aria-label="目录层级路径">
+              <div class="rl-nav-hoist__crumbs" v-label="'目录层级路径'">
                 <button type="button" class="rl-nav-hoist__crumb" @click="exitFocus">全部</button>
                 <template v-for="anc in focusAncestors" :key="anc.uid">
                   <span class="rl-nav-hoist__sep" aria-hidden="true">›</span>
                   <button
                     type="button"
                     class="rl-nav-hoist__crumb"
-                    :title="anc.text || '未命名节点'"
+                    :aria-description="anc.text || '未命名节点'"
                     @click="drillTo(anc.uid)"
                   >{{ (anc.text || '未命名节点').slice(0, 16) }}</button>
                 </template>
@@ -1123,8 +976,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="rl-nav-hoist__icon"
-                title="返回完整目录"
-                aria-label="返回完整目录"
+                v-label="'返回完整目录'"
                 @click="exitFocus"
               >
                 <svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true">
@@ -1136,7 +988,7 @@ onBeforeUnmount(() => {
               type="button"
               class="rl-nav-hoist__current"
               :class="{ 'is-drag-over': focusDropActive }"
-              :title="`${focusTitle}（点击选中；可拖入成为子条目）`"
+              :aria-description="`${focusTitle}（点击选中；可拖入成为子条目）`"
               @click="onPick(focusDocPath, focusUid)"
               @dragover="onFocusDragOver"
               @dragleave="onFocusDragLeave"
@@ -1147,7 +999,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <div class="rl-nav-tree" role="tree" :aria-label="`分支：${focusTitle}`">
+          <div class="rl-nav-tree" role="tree" v-label="`分支：${focusTitle}`">
             <NavNode
               v-for="row in focusChildRows"
               :key="row.node.uid"
@@ -1185,9 +1037,8 @@ onBeforeUnmount(() => {
                 type="button"
                 class="rl-nav-node__fold rl-nav-doc__fold"
                 :class="{ 'is-folded': section.folded }"
-                :aria-label="(section.folded ? '展开 ' : '折叠 ') + section.doc.title"
+                v-label="(section.folded ? '展开 ' : '折叠 ') + section.doc.title"
                 :aria-expanded="!section.folded"
-                :title="section.folded ? '展开此设定集' : '折叠此设定集'"
                 @click="toggleDoc(section.doc.docPath)"
               >
                 <svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true">
@@ -1205,7 +1056,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="rl-nav-doc__title"
                 :class="{ 'is-active': section.isCurrent && !activeUid }"
-                :title="`${section.doc.title}${section.isCurrent ? '（当前设定集）' : ''}`"
+                :aria-description="`${section.doc.title}${section.isCurrent ? '（当前设定集）' : ''}`"
                 :aria-current="section.isCurrent ? 'true' : undefined"
                 @click="pickDoc(section.doc)"
               >
@@ -1221,7 +1072,7 @@ onBeforeUnmount(() => {
                 </svg>
                 <span class="rl-nav-doc__title-text">{{ section.doc.title }}</span>
               </button>
-              <span class="rl-nav-doc__count" :title="`${section.doc.stats?.total ?? 0} 个节点`">
+              <span class="rl-nav-doc__count" :aria-description="`${section.doc.stats?.total ?? 0} 个节点`">
                 {{ section.doc.stats?.total ?? 0 }}
               </span>
             </div>
@@ -1231,7 +1082,7 @@ onBeforeUnmount(() => {
                 v-if="section.roots.length"
                 class="rl-nav-tree"
                 role="tree"
-                :aria-label="section.doc.title"
+                v-label="section.doc.title"
               >
                 <NavNode
                   v-for="row in section.roots"
@@ -1274,102 +1125,17 @@ onBeforeUnmount(() => {
         type="button"
         class="rl-nav-pane__foot-btn"
         :disabled="!docs.length"
-        :title="focus ? '在聚焦分支下新建子条目' : '新建顶层条目'"
+        :aria-description="focus ? '在聚焦分支下新建子条目' : '新建顶层条目'"
         @click="createInScope"
       >＋ 新建节点</button>
     </footer>
 
-    <!-- 内置降级右键菜单（仅当 ContextMenu.vue 缺失时使用） -->
-    <FloatingLayer
-      v-if="fallbackMenu"
-      class="rl-context-menu rl-nav-menu"
-      :x="fallbackMenu.x"
-      :y="fallbackMenu.y"
-      :width="216"
-      draggable
-      :close-on-outside="true"
-      :close-on-esc="true"
-      layer-key="nav-context-menu"
-      :z-index="1000"
-      @move="onFallbackMove"
-      @close="closeFallback"
-    >
-      <div class="rl-nav-menu__body" role="menu" aria-label="节点操作">
-        <template v-if="fallbackMenu.uid">
-          <strong class="rl-nav-menu__title" :title="menuNodeTitle()">{{ menuNodeTitle() }}</strong>
-          <template v-if="!menuConfirm">
-            <button type="button" role="menuitem" class="rl-nav-menu__item" @click="menuFocusBranch">
-              聚焦此分支
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              class="rl-nav-menu__item"
-              @click="menuDrillDown"
-            >在目录中下钻此分支</button>
-            <button
-              v-if="focus"
-              type="button"
-              role="menuitem"
-              class="rl-nav-menu__item"
-              @click="menuExitDrill"
-            >返回完整目录</button>
-            <div class="rl-nav-menu__sep" role="separator" />
-            <button type="button" role="menuitem" class="rl-nav-menu__item" @click="menuAddChild">
-              添加子条目
-            </button>
-            <button type="button" role="menuitem" class="rl-nav-menu__item" @click="menuAddSibling">
-              添加同级条目
-            </button>
-            <button type="button" role="menuitem" class="rl-nav-menu__item" @click="menuOpenDetail">
-              打开阅读视图
-            </button>
-            <button type="button" role="menuitem" class="rl-nav-menu__item" @click="menuEditTags">
-              编辑标签与权重
-            </button>
-            <div class="rl-nav-menu__sep" role="separator" />
-            <button
-              type="button"
-              role="menuitem"
-              class="rl-nav-menu__item is-danger"
-              @click="menuConfirm = true"
-            >删除此条目…</button>
-          </template>
-          <template v-else>
-            <p class="rl-nav-menu__note">删除此条目及其全部子条目？可在节点大纲中撤销恢复。</p>
-            <button
-              type="button"
-              role="menuitem"
-              class="rl-nav-menu__item is-danger"
-              @click="menuDelete"
-            >确认删除</button>
-            <button
-              type="button"
-              role="menuitem"
-              class="rl-nav-menu__item"
-              @click="menuConfirm = false"
-            >取消</button>
-          </template>
-        </template>
-        <template v-else>
-          <strong class="rl-nav-menu__title" :title="menuDocTitle()">{{ menuDocTitle() }}</strong>
-          <button type="button" role="menuitem" class="rl-nav-menu__item" @click="menuNewRoot">
-            新建顶层条目
-          </button>
-          <button type="button" role="menuitem" class="rl-nav-menu__item" @click="menuToggleDoc">
-            {{ isMenuDocFolded() ? '展开此设定集' : '折叠此设定集' }}
-          </button>
-          <button type="button" role="menuitem" class="rl-nav-menu__item" @click="menuSelectDoc">
-            打开此设定集
-          </button>
-        </template>
-      </div>
-    </FloatingLayer>
   </nav>
 </template>
 
 <style scoped>
 .rl-nav-pane {
+  container: rl-nav / inline-size;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -1378,7 +1144,7 @@ onBeforeUnmount(() => {
   height: 100%;
   color: var(--rl-text, var(--text-normal, #222222));
   background: transparent;
-  font-family: var(--rl-font, var(--font-text, system-ui, sans-serif));
+  font-family: var(--rl-font-ui);
   font-size: 12px;
 }
 
@@ -1524,14 +1290,16 @@ onBeforeUnmount(() => {
 
 /* ------------------------------ 范围切换 ------------------------------ */
 
+.rl-nav-pane button { box-shadow: none }
+.rl-nav-pane .rl-nav-pane__search-input { box-shadow: none; height: auto; background: transparent }
 .rl-nav-pane__scope {
   flex: none;
   display: flex;
   gap: 2px;
   margin: 0 12px 8px;
   padding: 3px;
-  border: 1px solid var(--rl-border, var(--divider-color, var(--background-modifier-border)));
-  border-radius: 999px;
+  border: none;
+  border-radius: var(--rl-radius-s);
   background: var(--rl-bg-hover, var(--background-modifier-hover));
 }
 
@@ -1544,11 +1312,11 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding: 4px 6px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--rl-radius-s);
   background: transparent;
   color: var(--rl-text-muted, var(--text-muted, #666666));
   font: inherit;
-  font-size: 11px;
+  font-size: var(--rl-fs-xs);
   line-height: 1.5;
   white-space: nowrap;
   cursor: pointer;
@@ -1748,6 +1516,12 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
+.rl-nav-hit__annotation {
+  font-size: var(--rl-fs-xs);
+  color: var(--rl-text-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .rl-nav-hit__path {
   display: block;
   overflow: hidden;
@@ -2081,10 +1855,12 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 9px 14px;
-  border-top: 1px solid var(--rl-border, var(--divider-color, var(--background-modifier-border)));
-  color: var(--rl-text-faint, var(--text-faint, #999999));
-  font-size: 10px;
+  box-sizing: border-box;
+  height: var(--rl-footer-height);
+  padding: 0 10px 0 12px;
+  border-top: 1px solid var(--rl-hairline);
+  color: var(--rl-ink-muted);
+  font: var(--rl-fs-xs)/1.5 var(--rl-font-ui);
   white-space: nowrap;
 }
 
@@ -2096,13 +1872,15 @@ onBeforeUnmount(() => {
 
 .rl-nav-pane__foot-btn {
   flex: none;
-  padding: 2px 5px;
+  height: 2em;
+  min-height: 0;
+  padding: 0 4px;
+  box-shadow: none;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--rl-accent, var(--interactive-accent));
   font: inherit;
-  font-size: 11px;
   cursor: pointer;
 }
 
@@ -2115,69 +1893,6 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
-/* ------------------------------ 内置降级右键菜单 ------------------------------ */
-
-.rl-nav-menu__body {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 6px;
-  border: 1px solid var(--rl-border-strong, var(--background-modifier-border-hover, var(--divider-color)));
-  border-radius: var(--rl-radius-m, 9px);
-  background: var(--rl-bg, var(--background-primary));
-  color: var(--rl-text, var(--text-normal, #222222));
-  box-shadow: var(--rl-shadow-l, 0 12px 32px rgba(0, 0, 0, 0.25));
-  font-family: var(--rl-font, var(--font-text, system-ui, sans-serif));
-  font-size: 12px;
-}
-
-.rl-nav-menu__title {
-  display: block;
-  padding: 6px 8px 7px;
-  overflow: hidden;
-  color: var(--rl-text, var(--text-normal, #222222));
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.rl-nav-menu__item {
-  display: block;
-  width: 100%;
-  padding: 7px 8px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--rl-text, var(--text-normal, #222222));
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.rl-nav-menu__item:hover {
-  background: var(--rl-bg-hover, var(--background-modifier-hover));
-}
-
-.rl-nav-menu__item.is-danger {
-  color: var(--text-error, #c0392b);
-}
-
-.rl-nav-menu__sep {
-  height: 1px;
-  margin: 4px 2px;
-  background: var(--rl-border, var(--divider-color, var(--background-modifier-border)));
-}
-
-.rl-nav-menu__note {
-  margin: 0;
-  padding: 4px 8px 6px;
-  color: var(--rl-text-muted, var(--text-muted, #666666));
-  font-size: 11px;
-  line-height: 1.65;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .rl-nav-pane__icon-btn,
   .rl-nav-pane__search,
@@ -2187,4 +1902,13 @@ onBeforeUnmount(() => {
     transition: none;
   }
 }
+@container rl-nav (max-width: 208px) {
+  .rl-nav-pane__scope, .rl-nav-pane__search { margin-inline: 7px }
+  .rl-nav-pane__scope-count { display: none }
+  .rl-nav-pane__section-label { padding-inline: 6px; gap: 2px }
+}
+.rl-nav-pane .rl-nav-pane__scope-btn { height: auto; padding-inline: 2px }
+.rl-nav-pane__scope-count { color: var(--rl-ink-muted); background: transparent }
+.rl-nav-pane__section-label { font-size: var(--rl-fs-xs) }
+.rl-nav-pane__head-icon { color: var(--text-accent) }
 </style>

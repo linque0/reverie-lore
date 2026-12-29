@@ -73,7 +73,6 @@ function makeNode(
     rawLevel: null,
     images: [],
     tags: [],
-    weight: null,
     kind: null,
     source: { lineStart: -1, lineEnd: -1, rawLines: [], blankBefore: 0, dirty: false },
     ...extra,
@@ -498,7 +497,7 @@ describe('tree：validateLoreTreeInvariants（I1–I6）', () => {
     expect(single({ blockType: 'text', markdown: '> x', text: '> x' })).toEqual(['text-line'])
     expect(single({ blockType: 'text', markdown: '![a](u)', text: 'a' })).toEqual(['text-line'])
     expect(single({ blockType: 'text', markdown: '![[a.png]]', text: 'a' })).toEqual(['text-line'])
-    expect(single({ blockType: 'text', markdown: '', text: '' })).toEqual(['text-line'])
+    expect(single({ blockType: 'text', markdown: '', text: '' })).toEqual([])
     expect(single({ blockType: 'text', markdown: ' x', text: 'x' })).toEqual(['text-line'])
     expect(single({ blockType: 'text', markdown: 'x', text: 'x', heading: 1 })).toEqual(['text-line'])
     expect(single({ blockType: 'text', markdown: 'x', text: 'x', rawLevel: 1 })).toEqual(['text-line'])
@@ -506,7 +505,7 @@ describe('tree：validateLoreTreeInvariants（I1–I6）', () => {
 
     expect(single({ blockType: 'quote', markdown: 'a\n\nb', text: 'a\n\nb' })).toEqual(['quote-empty'])
     expect(single({ blockType: 'quote', markdown: ' a', text: 'a' })).toEqual(['quote-empty'])
-    expect(single({ blockType: 'quote', markdown: '', text: '' })).toEqual(['quote-empty'])
+    expect(single({ blockType: 'quote', markdown: '', text: '' })).toEqual([])
     expect(single({ blockType: 'quote', markdown: 'a\nb', text: 'a\nb' })).toEqual([])
 
     expect(

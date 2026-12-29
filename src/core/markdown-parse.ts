@@ -13,6 +13,7 @@
 
 import { DEFAULT_TAB_SIZE } from './constants'
 import { hashText } from './hash'
+import { decodeNodeBody } from './node-content'
 import { extractBlockId, nodeMetaKey } from './block-id'
 import {
   extractImageRefs,
@@ -21,7 +22,6 @@ import {
   renderInlineMarkdown,
 } from './inline-markdown'
 import type {
-  EntryWeight,
   LoreBlockType,
   LoreDocumentStats,
   LoreHeadingLevel,
@@ -203,13 +203,12 @@ export function parseLoreMarkdown(
 
   const hydrateMeta = (
     blockId: string | null
-  ): { tags: string[]; weight: EntryWeight | null; kind: LoreKindId | null } => {
-    if (!blockId || !meta || !meta.nodes) return { tags: [], weight: null, kind: null }
+  ): { tags: string[]; kind: LoreKindId | null } => {
+    if (!blockId || !meta || !meta.nodes) return { tags: [], kind: null }
     const entry = meta.nodes[nodeMetaKey(docPath, blockId)]
-    if (!entry) return { tags: [], weight: null, kind: null }
+    if (!entry) return { tags: [], kind: null }
     return {
       tags: Array.isArray(entry.tags) ? [...entry.tags] : [],
-      weight: entry.weight ?? null,
       kind: entry.kind ?? null,
     }
   }
@@ -256,7 +255,7 @@ export function parseLoreMarkdown(
     images?: LoreImageRef[]
   }): LoreNode => {
     const hydrated = hydrateMeta(params.blockId)
-    const markdown = params.markdown
+    const { markdown, annotation } = decodeNodeBody(params.markdown)
     const text = params.text !== undefined ? params.text : inlineMarkdownToText(markdown)
     const html = markdown ? renderInlineMarkdown(markdown, inlineOptions) : ''
     const images = params.images !== undefined ? params.images : extractImageRefs(markdown)
@@ -267,15 +266,15 @@ export function parseLoreMarkdown(
       parentId: params.parentId,
       sortOrder: params.sortOrder,
       depth: params.depth,
-      blockType: params.blockType,
+      blockType: params.blockType === 'bullet' && !markdown ? 'empty' : params.blockType,
       markdown,
+      ...(annotation ? { annotation } : {}),
       text,
       html,
-      heading: params.heading,
+      heading: params.blockType === 'bullet' && !markdown ? 0 : params.heading,
       rawLevel: params.rawLevel,
       images,
       tags: hydrated.tags,
-      weight: hydrated.weight,
       kind: hydrated.kind,
       source: {
         lineStart: params.lineStart,
@@ -624,7 +623,6 @@ function parseImportTxt(
       rawLevel: null,
       images: extractImageRefs(markdown),
       tags: [],
-      weight: null,
       kind: null,
       source: { lineStart: -1, lineEnd: -1, rawLines: [], blankBefore: 0, dirty: true },
     }
@@ -677,7 +675,6 @@ export function parseLoreImport(
     parentId: node.parentId === null ? null : oldToNew.get(node.parentId) ?? null,
     source: { lineStart: -1, lineEnd: -1, rawLines: [], blankBefore: 0, dirty: true },
     tags: [],
-    weight: null,
     kind: null,
   }))
   return { nodes, stats: { ...parsed.stats } }
@@ -719,7 +716,6 @@ export function validateLoreNodeContent(
     }
     case 'text': {
       const bad =
-        trimmed === '' ||
         md !== trimmed ||
         TEXT_FORBIDDEN_HEADING_RE.test(md) ||
         TEXT_FORBIDDEN_LIST_RE.test(md) ||
@@ -729,21 +725,19 @@ export function validateLoreNodeContent(
         node.heading !== 0 ||
         node.rawLevel !== null
       if (bad) {
-        add('text-line', 'text 节点的 markdown 必须非空已 trim，且不得命中标题/列表/引用/图片行首语法')
+        add('text-line', 'text 节点的 markdown 必须已 trim，且不得命中标题/列表/引用/图片行首语法')
       }
       break
     }
     case 'quote': {
       const lines = md.split('\n')
-      const bad =
-        trimmed === '' ||
-        lines.some((line) => line.trim() === '' || line !== line.trim())
-      if (bad) add('quote-empty', 'quote 节点的 markdown 必须非空，且每一行都非空并已 trim')
+      const bad = md !== '' && lines.some((line) => line.trim() === '' || line !== line.trim())
+      if (bad) add('quote-empty', '非空 quote 节点的每一行都必须非空并已 trim')
       break
     }
     case 'heading': {
-      if (trimmed === '' || md !== trimmed) {
-        add('heading-content', 'heading 节点的 markdown 必须非空且已 trim')
+      if (md !== trimmed) {
+        add('heading-content', 'heading 节点的 markdown 必须已 trim')
       }
       const level = node.rawLevel
       if (typeof level !== 'number' || !Number.isInteger(level) || level < 1 || level > 6) {

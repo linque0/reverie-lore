@@ -8,7 +8,7 @@
  * - `a.rl-external-link`：只经 `openExternalUrl(href)`（`window.open(..., 'noopener,noreferrer')`）；
  *   失败/不安全（如 `http://file/...`）→ `openUnsupportedNotice(url)`；
  * - `span.rl-link[data-rl-link]`：
- *   - `data-md` 以 `[[` 开头 → `store.openLink(dataMd, docPath)`（块引用/设定集/笔记跳转）；
+ *   - `data-md` 以 `[[` 开头 → `store.openLink(dataMd, docPath, event.ctrlKey || event.metaKey ? { newLeaf: true } : undefined)`（块引用/设定集/笔记跳转）；
  *     解析失败时给出「目标不存在或已失效」提示（编辑态外的阅读/导图/Peek 也生效）；
  *   - Markdown 外链（`[label](url)`）→ 安全则经 `openExternalUrl(url)`，否则提示不支持；
  *   - `is-unsupported` 或非安全 URL → `openUnsupportedNotice(url)`；
@@ -59,7 +59,7 @@ export function handleLoreHtmlClick(event: MouseEvent, docPath: string, store: L
     const dataMd = (span.getAttribute('data-md') ?? '').trim()
     if (dataMd.startsWith('[[')) {
       void store
-        .openLink(dataMd, docPath)
+        .openLink(dataMd, docPath, event.ctrlKey || event.metaKey ? { newLeaf: true } : undefined)
         .then((ok) => {
           if (!ok) openLinkFailedNotice(dataMd)
         })

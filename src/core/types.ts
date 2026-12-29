@@ -3,7 +3,7 @@
  *
  * 设计要点（与 docs/CONTRACTS.md 第一节一致）：
  * 1. Markdown 笔记是真源：节点树、正文、标题级别、缩进、图片行都写在 `设定/**\/*.md` 里；
- *    `data.json` 只存无法由 Markdown 唯一表达的旁路信息（标签/权重/分类覆盖/关系/UI 状态/设置）。
+ *    `data.json` 只存无法由 Markdown 唯一表达的旁路信息（标签/分类覆盖/关系/UI 状态/设置）。
  * 2. 节点运行时有 `uid`（会话内稳定、不持久化），需要元数据或作为关系/链接端点时才有持久 `blockId`
  *    （Obsidian 块 ID，不带 `^`；插件生成格式为 `rl-` + 6 位 base36 小写，即 Markdown 行尾 `^rl-xxxxxx`）。
  *    普通节点保持干净，不追加块 ID。
@@ -30,26 +30,8 @@ export interface LorePluginData {
 }
 
 /* ============================================================================
- * 二、权重与领域分类
+ * 二、领域分类
  * ========================================================================== */
-
-/** 五档条目权重（核心 / 关键 / 标准 / 点缀 / 末节）。 */
-export type EntryWeight = 'core' | 'key' | 'standard' | 'accent' | 'trivial'
-
-/** 权重展示与排序元数据（移植自桌面端 lore-weights.js）。 */
-export interface EntryWeightMeta {
-  id: EntryWeight
-  label: string
-  en: string
-  value: number
-  tier: number
-  scale: number
-  radialMin: number
-  radialMax: number
-  lodZoom: number
-  concept: string
-  color: string
-}
 
 /** 领域分类（来自桌面端 lore-kinds：place/faction/...；entry 为兜底）。 */
 export type LoreKindId =
@@ -147,6 +129,8 @@ export interface LoreNode {
   blockType: LoreBlockType
   /** 行内 Markdown 正文：不含缩进、列表标记、`### ` 标题前缀与块 ID；quote 多行以 `\n` 连接；image 为图片写法。 */
   markdown: string
+  /** 大纲节点下方的纯文本批注，随节点写入 Markdown，独立于正文和标题。 */
+  annotation?: string
   /** 由 markdown 派生的纯文本（检索/摘要/标题用；双链取别名或目标名，图片取 alt 或文件名）。 */
   text: string
   /** 由 markdown 派生的清洗后 HTML（展示用；空节点为 ''）。 */
@@ -159,8 +143,6 @@ export interface LoreNode {
   images: LoreImageRef[]
   /** 绑定标签（从 data.json meta 水合；只读，写入走 store.setNodeTags）。 */
   tags: string[]
-  /** 显式权重覆盖（从 meta 水合）；null = 跟随标签推导。 */
-  weight: EntryWeight | null
   /** 领域分类覆盖（从 meta 的 `kind` 水合）；null = 由 tags / 名称启发式推导（见 kinds.ts）。 */
   kind: LoreKindId | null
   /** 源行信息（增量写回）。 */
@@ -258,8 +240,8 @@ export interface ParseLoreMarkdownOptions {
   /** 是否保留空列表项（`kind: 'empty'`）；默认 true。 */
   keepEmptyItems?: boolean
   /**
-   * 可选：按 `${docPath}#${blockId}` 水合 tags / weight / kind 到节点。
-   * 不传时 tags=[]、weight=null、kind=null。
+   * 可选：按 `${docPath}#${blockId}` 水合 tags / kind 到节点。
+   * 不传时 tags=[]、kind=null。
    */
   meta?: LoreMeta | null
   /**
@@ -307,10 +289,10 @@ export type LoreTreeInvariantViolationCode =
   | 'image-leaf' // image 节点拥有子节点
   | 'empty-content' // empty 节点 markdown 非空，或 bullet 节点 markdown 为空
   | 'bullet-heading' // bullet 且 heading=0 时 markdown 以 `#{1,6}\s` 开头（会被误解析为标题前缀）
-  | 'text-line' // text 节点 markdown 为空/未 trim，或以 heading/list/quote/image 行首语法开头
-  | 'quote-empty' // quote 节点 markdown 为空，或包含空行/未 trim 的行
+  | 'text-line' // text 节点 markdown 未 trim，或以 heading/list/quote/image 行首语法开头
+  | 'quote-empty' // 非空 quote 节点包含空行/未 trim 的行
   | 'image-syntax' // image 节点 markdown 不是完整合法的图片写法
-  | 'heading-content' // heading 节点 markdown 为空/未 trim
+  | 'heading-content' // heading 节点 markdown 未 trim
   | 'block-id-suffix' // markdown 末尾含可被 extractBlockId 识别的 ` ^id`（块 ID 只能经 node.blockId 表达）
   | 'empty-heading' // empty 节点 heading 不为 0
 
@@ -329,8 +311,6 @@ export interface LoreTreeInvariantViolation {
 export interface LoreNodeMeta {
   /** 绑定标签（去重、≤12 个、每个 ≤20 字）。 */
   tags?: string[]
-  /** 显式权重覆盖；缺省/null = 跟随标签推导。 */
-  weight?: EntryWeight | null
   /**
    * 兼容字段：标题级别的 Markdown 真源是列表行的 `### ` 前缀或独立 `#` 行。
    * 读取时忽略此字段；写入 meta 时可同步当前 heading 作为缓存，不得反向覆盖 Markdown。
@@ -349,14 +329,13 @@ export interface LoreImageUi {
   width?: number | null
 }
 
-/** 标签池条目：权重 + 创建时间（标签面板排序依据）。 */
+/** 标签池条目：创建时间。 */
 export interface LoreTagMetaEntry {
-  weight: EntryWeight
   /** 创建时间（毫秒时间戳）。 */
   createdAt: number
 }
 
-/** 兼容旧格式 `{ [name]: createdAt }`（数字）与新格式 `{ [name]: { weight, createdAt } }`。 */
+/** 兼容旧格式 `{ [name]: createdAt }`（数字）与新格式 `{ [name]: { createdAt } }`。 */
 export type LoreTagMetaRaw = Record<string, LoreTagMetaEntry | number>
 
 /** 关联关系端点：设定节点 / 设定集（整篇设定笔记）/ 仓库任意 Markdown 笔记。 */
@@ -449,7 +428,7 @@ export interface LoreDocMeta {
 export interface LoreMeta {
   /** 节点元数据，键 `${docPath}#${blockId}`。 */
   nodes: Record<string, LoreNodeMeta>
-  /** 标签池：标签名 -> 权重/创建时间。 */
+  /** 标签池：标签名 -> 创建时间。 */
   tagMeta: LoreTagMetaRaw
   /** 关联关系列表。 */
   relations: LoreRelation[]
@@ -463,20 +442,22 @@ export interface LoreMeta {
  * 五、UI 状态（data.json ui）与导航位置
  * ========================================================================== */
 
-export type LoreViewMode = 'write' | 'detail' | 'map'
+export type LoreViewMode = 'write' | 'map' | 'orbit'
 export type LoreReferenceTab = 'backlinks' | 'toc' | 'relations'
 export type LoreTreeDirection = 'single' | 'double'
 export type LoreTreeEdgeStyle = 'elbow' | 'curve'
-export type LorePaneKey = 'nav' | 'list' | 'detail'
+export type LorePaneKey = 'nav' | 'detail'
 
 export interface LoreUiWidths {
   nav: number
-  list: number
   detail: number
 }
 
 export interface LoreScrollPosition {
   scrollTop: number
+  /** 虚拟列表顶部条目与行内像素偏移。旧数据仍按 scrollTop 恢复。 */
+  rowKey?: string
+  rowOffset?: number
   scrollLeft?: number
   /** 视口顶部/激活节点块 ID（可选，用于重开定位）。 */
   anchorBlockId?: string | null
@@ -517,11 +498,10 @@ export interface LoreUiState {
    * 由 store 的 navFold 动作读写；`state.navFoldKeys` 为其镜像 Set。
    */
   navFold: string[]
-  /** 每篇文档折叠的节点 UI 键：docPath -> string[]。 */
+  /** 每篇文档折叠的节点 UI 键。空数组记录全部展开，未设置时还需兼容旧版阅读记录。 */
   folded: Record<string, string[]>
   widths: LoreUiWidths
   navClosed: boolean
-  listClosed: boolean
   detailClosed: boolean
   treeDirection: LoreTreeDirection
   treeEdgeStyle: LoreTreeEdgeStyle
@@ -532,6 +512,8 @@ export interface LoreUiState {
   referenceTab: LoreReferenceTab
   positions: Record<string, LoreScrollPosition>
   mapViews: Record<string, LoreMapViewport>
+  /** 按设定集保存关系图的相机、显示偏好和拖拽位置，不保存正文与关系副本。 */
+  orbitViews?: Record<string, import('./orbit-state').OrbitState>
   /** 后退栈（最多 50 条）。 */
   historyBack: LoreNavigationLocation[]
   /** 前进栈（最多 50 条）。 */
@@ -589,6 +571,10 @@ export interface LoreTextRange {
 /** 右键菜单的上下文目标。 */
 export interface ContextMenuTarget {
   anchor: 'row' | 'editor' | 'nav' | 'map-card'
+  /** 仅当前浮层使用，避免多标签页之间串用编辑选区。 */
+  viewId?: number
+  link?: { raw: string; occurrence: number }
+  navFolded?: boolean
   docPath: string
   /** 主目标节点；文档级菜单为 null。 */
   nodeUid: LoreNodeUid | null
@@ -867,7 +853,7 @@ export interface LoreSearchResult {
 
 /**
  * 历史快照的元数据部分：仅「文档相关节点 meta」+「涉及该文档端点的关系」。
- * 注意：**不包含 tagMeta**（标签池是全局数据；createTag/setTagWeight 不可经文档 undo 撤销，
+ * 注意：**不包含 tagMeta**（标签池是全局数据；createTag 不可经文档 undo 撤销，
  * 避免在一个文档里 undo 时把其它文档期间的标签池修改回滚）。
  */
 export interface LoreHistoryMetaSnapshot {

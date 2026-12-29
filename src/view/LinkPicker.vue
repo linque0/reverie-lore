@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 链接选择器（LinkPicker，零 props 容器，全局单例浮层）。
  *
@@ -381,7 +382,7 @@ onBeforeUnmount(() => {
     :z-index="1020"
     @close="onLayerClose"
   >
-    <section class="rl-link-picker" role="dialog" aria-label="插入链接" @contextmenu.prevent>
+    <section class="rl-link-picker" role="dialog" v-label="'插入链接'" @contextmenu.prevent>
       <header class="rl-link-picker__head">
         <OIcon name="link" :size="13" />
         <span class="rl-link-picker__title">插入链接</span>
@@ -407,15 +408,15 @@ onBeforeUnmount(() => {
           v-if="query"
           type="button"
           class="rl-link-picker__clear"
-          title="清空搜索"
-          aria-label="清空搜索"
+
+          v-label="'清空搜索'"
           @click="clearQuery"
         >
           <OIcon name="close" :size="11" />
         </button>
       </label>
 
-      <div class="rl-link-picker__list" role="listbox" aria-label="链接候选">
+      <div class="rl-link-picker__list" role="listbox" v-label="'链接候选'">
         <div v-if="loading && !results.length" class="rl-link-picker__state">搜索中…</div>
 
         <button

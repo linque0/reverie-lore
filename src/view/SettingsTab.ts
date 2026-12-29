@@ -20,7 +20,7 @@ export class LoreSettingTab extends PluginSettingTab {
     containerEl.empty()
     containerEl.createEl('h2', { text: '空想书典 · 设定' })
     containerEl.createEl('p', {
-      text: '设定数据以 Markdown 笔记为真源；标签、权重、关系与界面状态保存在插件 data.json 中。',
+      text: '设定数据以 Markdown 笔记为真源；标签、关系与界面状态保存在插件 data.json 中。',
       cls: 'setting-item-description',
     })
 
@@ -98,8 +98,8 @@ export class LoreSettingTab extends PluginSettingTab {
       .addDropdown((dropdown) =>
         dropdown
           .addOption('write', '节点大纲')
-          .addOption('detail', '阅读视图')
           .addOption('map', '视觉导图')
+          .addOption('orbit', '关系图谱')
           .setValue(this.plugin.settings.defaultView)
           .onChange(async (value) => {
             await this.commit({ defaultView: value as LoreSettings['defaultView'] })

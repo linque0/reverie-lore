@@ -7,8 +7,7 @@
  * - 纸感中性底板：所有表面由 --background-primary / --background-secondary 经 color-mix 派生，
  *   细线（hairline）分层、低饱和、无古风堆叠与封面式装饰；
  * - 颜色 / 字号 / 间距 / 边框 / 圆角 / 阴影优先映射 Obsidian 主题变量，自动适配亮/暗与用户主题；
- * - 不写死深色背景或浅色文字；固定色值只保留：权重徽标（--lw-*，契约要求 + 亮色覆盖）、
- *   以及组件经 TAG_PALETTE / ENTRY_WEIGHTS 注入的语义色（不在本文件硬编码）。
+ * - 标签和关联颜色由组件注入，背景与文字遵循宿主主题。
  * ========================================================================== */
 
 .rl-root,
@@ -44,6 +43,7 @@
    * --font-interface；--rl-font-content 用于 contenteditable 与 v-html 正文，尊重用户正文字体。
    * ------------------------------------------------------------------------ */
   --rl-font-ui: var(--font-interface, var(--font-text, inherit));
+  --rl-heading-font: var(--h2-font, "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", var(--font-text));
   --rl-font-content: var(--font-text, var(--font-interface, inherit));
   --rl-font-size: var(--font-text-size, var(--font-ui-medium, 16px));
   --rl-fs-2xs: var(--font-ui-smaller, 11px);
@@ -114,9 +114,9 @@
   --rl-view-width: 100%;
   --rl-view-height: 100%;
   --rl-nav-w: 220px;
-  --rl-list-w: 300px;
   --rl-detail-w: 348px;
   --rl-map-inspector-w: 320px;
+  --rl-footer-height: max(var(--rl-host-footer-height, 0px), 32px, calc(var(--rl-fs-xs) * 2.5));
   --rl-row-indent: 22px;
   --rl-nav-indent: 10px;
   --rl-nav-depth: 0;
@@ -143,30 +143,6 @@
   --rl-scrollbar-thumb: var(--background-modifier-border-hover, var(--divider-color, var(--background-modifier-border)));
   --rl-scrollbar-thumb-hover: var(--text-faint);
 
-  /* --------------------------------------------------------------------------
-   * 权重徽标变量（WeightIcon.vue / 目录权重图标）
-   * 暗色为原版默认；.theme-light 下覆盖为高对比色（契约要求不得删除亮色覆盖）。
-   * ------------------------------------------------------------------------ */
-  --lw-cyan: #47d7e8;
-  --lw-cyan-soft: #5ce1f2;
-  --lw-core-fill: #04070d;
-  --lw-white: #eaf3ff;
-  --lw-dim: rgba(159, 180, 204, 0.52);
-  --lw-violet: #8c7bff;
-  --lw-moon: #96b6ff;
-}
-
-/* 亮色主题：权重徽标高对比覆盖（保持既有值，不得删除） */
-.theme-light .rl-root,
-.theme-light .rl-portal,
-.theme-light .rl-host {
-  --lw-cyan: #0e7490;
-  --lw-cyan-soft: #0891b2;
-  --lw-core-fill: #f8fbff;
-  --lw-white: #1e3a8a;
-  --lw-dim: rgba(30, 58, 138, 0.55);
-  --lw-violet: #6d5bd0;
-  --lw-moon: #3b5bdb;
 }
 
 /* 亮色主题的极轻纸感微调：纸边略收，避免头部渐变在浅底上显脏 */

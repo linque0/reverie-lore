@@ -8,8 +8,8 @@
  *    - 输入防抖（160ms）写入 `store.updateNodeMarkdown(docPath, uid, markdown)`（默认 text group 合并撤销）；
  *      失焦 / 结构操作前立即冲刷；store 以内容不变式 I6 拒绝时恢复上一次内容并提示；
  *    - 严格 IME 保护：`compositionstart/end` + `isComposing` + `keyCode === 229`，组合输入期间不写回、不触发快捷键；
- *    - 键盘：Enter 拆分并新建同级（`splitNode`）、Shift+Enter 软换行 `<br>`、Tab/Shift+Tab 降级/升级、
- *      Alt+↑/↓ 移动、Ctrl/Cmd+Enter 进入阅读视图、行首 Backspace 合并/升级、↑/↓ 跨行、Ctrl+Z/Y 撤销重做、
+ *    - 键盘：Enter 拆分并新建同级，Shift+Enter 批注、Alt+Enter 软换行、Tab/Shift+Tab 降级/升级、
+ *      Alt+↑/↓ 移动、行首 Backspace 合并/升级、↑/↓ 跨行、Ctrl+Z/Y 撤销重做、
  *      Ctrl/Cmd+B/I/U 格式；`[[` 触发链接选择器（`openLinkPicker`，replaceRange 为源节点 markdown 偏移）；
  *    - 粘贴：图片文件 → `store.importImage`；多行文本 → `store.pastePlainText`；单行文本 → 光标处插入；
  *    - 点击原子链接/外链走 `common/link-click.ts::handleLoreHtmlClick`（外链 `window.open`，双链 `store.openLink`）。
@@ -22,8 +22,8 @@
  *    - 行焦点定位（`focusLoreRow` / `revealAndFocusLoreRow` / `requestLoreReveal`）；
  *    - 拖拽状态与落点引擎（圆点按住拖动 → before / after / inside / 根级末尾 + 边缘自动滚动 → `store.moveNode`）；
  *    - 图片导入（`importLoreImageFiles`）与文本解码（`decodeLoreText`）；
- *    - 共享响应式状态（`loreEditorState` / `writeDragState` / `writeDom` / `loreContextInfo`）；
- *    - 浮层单例归属（`useOverlayOwner`）：WriteView / LoreShell 同时挂载 LinkPicker/ContextMenu 时只渲染一份。
+ *    - 共享响应式状态（`loreEditorState` / `writeDragState` / `writeDom`）；
+ *    - 浮层单例归属（`useOverlayOwner`）：WriteView / LoreShell 同时挂载 LinkPicker 时只渲染一份。
  */
 import {
   reactive as vueReactive,
@@ -38,7 +38,6 @@ import type { LoreStore } from '../core/contracts'
 import type { ImageImportResult, LoreNode } from '../core/types'
 import { MAX_IMAGE_BYTES } from '../core/constants'
 import { htmlToMarkdownInline, renderInlineMarkdown } from '../core/inline-markdown'
-import { parseWikilinks } from '../core/wikilinks'
 import { loreDescendants, lorePathIds } from '../core/tree'
 import { handleLoreHtmlClick } from './common/link-click'
 
@@ -96,9 +95,13 @@ export const writeDom = vueReactive<{
   container: HTMLElement | null
   scroller: HTMLElement | null
   docPath: string | null
-}>({ container: null, scroller: null, docPath: null })
+  neighbor: ((uid: string, dir: number) => string | undefined) | null
+}>({ container: null, scroller: null, docPath: null, neighbor: null })
 
-/** 请求滚动/展开/渲染到某一行（WriteView 监听后扩大渐进渲染窗口、展开祖先并清理搜索筛选）。 */
+// 连续上下移动时穿过短行也保留原来的屏幕列。
+let verticalColumn: { field: HTMLElement; x: number } | null = null
+
+/** 请求滚动/展开/渲染到某一行（WriteView 监听后挂载目标行、展开祖先并清理搜索筛选）。 */
 export const writeRevealRequest = vueReactive<{ uid: string; nonce: number }>({ uid: '', nonce: 0 })
 
 export function requestLoreReveal(uid: string): void {
@@ -125,32 +128,6 @@ export const writeDragState = vueReactive<WriteDragState>({
   mode: null,
   lastEndAt: 0,
 })
-
-/** 右键目标上的行内链接原子（供 ContextMenu「移除该关系链接」使用）。 */
-export const loreContextInfo = vueReactive<{ linkRaw: string; docPath: string; nodeUid: string }>({
-  linkRaw: '',
-  docPath: '',
-  nodeUid: '',
-})
-
-export function clearLoreContextInfo(): void {
-  loreContextInfo.linkRaw = ''
-  loreContextInfo.docPath = ''
-  loreContextInfo.nodeUid = ''
-}
-
-/** 采集右键目标处的行内链接原子（span.rl-link[data-rl-link]）。 */
-export function captureLoreContextLink(event: MouseEvent, docPath: string, uid: string): void {
-  const target = event.target as HTMLElement | null
-  const span =
-    target && typeof target.closest === 'function'
-      ? (target.closest('span.rl-link[data-rl-link]') as HTMLElement | null)
-      : null
-  const raw = span?.getAttribute('data-md') ?? ''
-  loreContextInfo.linkRaw = raw
-  loreContextInfo.docPath = raw ? docPath : ''
-  loreContextInfo.nodeUid = raw ? uid : ''
-}
 
 /* ------------------------------ 轻提示 ------------------------------ */
 
@@ -228,7 +205,13 @@ export function editorHtmlOf(node: LoreNode, docPath: string, store: LoreStore):
 
 /** contenteditable DOM → 行内 Markdown（`htmlToMarkdownInline` 内部按白名单处理颜色/原子/块边界）。 */
 export function readEditorMarkdown(el: HTMLElement): string {
+  // Chromium 会把最后一个格式化字符替换为 <strong><br></strong> 等占位内容。
+  if (editorIsBlank(el)) return ''
   return htmlToMarkdownInline(el.innerHTML).trim()
+}
+
+function editorIsBlank(el: HTMLElement): boolean {
+  return !el.textContent?.replace(/[\s\u200b\ufeff]/g, '') && !el.querySelector('img, .rl-link, a[data-md]')
 }
 
 /** 解码导入文本：BOM 优先（UTF-16LE/BE、UTF-8），否则 UTF-8 严格解码失败回退 GB18030。 */
@@ -250,29 +233,6 @@ export function decodeLoreText(bytes: Uint8Array): string {
       return new TextDecoder('utf-8').decode(bytes)
     }
   }
-}
-
-/** 行内链接原子 → 移除后的纯文本回退（双链取别名/目标名；不支持的外链取 label）。 */
-export function removeLinkAtomFromMarkdown(markdown: string, raw: string): string | null {
-  if (!markdown || !raw) return null
-  const idx = markdown.indexOf(raw)
-  if (idx < 0) return null
-  let replacement = ''
-  if (raw.startsWith('[[')) {
-    const wl = parseWikilinks(raw)[0]
-    if (wl) {
-      replacement = wl.alias || wl.linkpath || (wl.subpath ? wl.subpath.replace(/^\^/, '') : '')
-    }
-  } else {
-    const m = raw.match(/^\[([^\]\n]+)\]\([^)\s]+\)$/)
-    replacement = m ? m[1] ?? '' : ''
-  }
-  const before = markdown.slice(0, idx).replace(/[ \t]+$/, '')
-  const after = markdown.slice(idx + raw.length).replace(/^[ \t]+/, '')
-  if (replacement) {
-    return `${before ? `${before} ` : ''}${replacement}${after ? ` ${after}` : ''}`.trim()
-  }
-  return `${before}${before && after ? ' ' : ''}${after}`.trim()
 }
 
 /* ============================================================================
@@ -859,7 +819,7 @@ function clearFormatInRange(root: HTMLElement, range: Range, live: boolean): boo
   return true
 }
 
-function applyOpToRange(root: HTMLElement, range: Range, op: InlineOp, live: boolean): boolean {
+export function applyOpToRange(root: HTMLElement, range: Range, op: InlineOp, live: boolean): boolean {
   if (op.kind === 'format') return applyFormatToRange(root, range, op.command, live)
   if (op.kind === 'color') return setColorInRange(root, range, 'color', op.value, live)
   if (op.kind === 'background') return setColorInRange(root, range, 'background-color', op.value, live)
@@ -1118,7 +1078,7 @@ export function findRowTextEl(uid: string, container = writeDom.container): HTML
   if (!container || !uid) return null
   const rows = container.querySelectorAll<HTMLElement>('.rl-row[data-uid]')
   for (const row of Array.from(rows)) {
-    if (row.dataset.uid === uid) return row.querySelector<HTMLElement>('.rl-row__text[contenteditable="true"]')
+    if (row.dataset.uid === uid) return row.querySelector<HTMLElement>('.rl-row__text')
   }
   return null
 }
@@ -1157,12 +1117,13 @@ export async function revealAndFocusLoreRow(
 }
 
 /** 展开指定节点（默认不含自身）的折叠祖先。 */
-export function unfoldLoreAncestors(store: LoreStore, docPath: string, uid: string, includeSelf = false): void {
+export function unfoldLoreAncestors(store: LoreStore, docPath: string, uid: string, includeSelf = false, scope?: string): void {
   const index = store.state.indexes[docPath]
   if (!index) return
   const folded = store.state.foldedByDoc[docPath]
   if (!folded || folded.size === 0) return
   const ids = lorePathIds(index, uid)
+  if (scope && ids.includes(scope)) ids.splice(0, ids.indexOf(scope) + 1)
   if (!includeSelf) ids.pop()
   for (const id of ids) {
     if (folded.has(id)) store.setFold(docPath, id, false)
@@ -1301,6 +1262,37 @@ interface DragSession {
 
 let dragSession: DragSession | null = null
 
+function dragRows(container: HTMLElement, store: LoreStore, docPath: string, descendants: Set<string>) {
+  const index = store.state.indexes[docPath]
+  const rows: DragCacheRow[] = []
+  const rowEls = container.querySelectorAll<HTMLElement>('.rl-row[data-uid]')
+  for (const el of Array.from(rowEls)) {
+    const uid = el.dataset.uid
+    if (!uid) continue
+    const rect = el.getBoundingClientRect()
+    if (rect.height <= 0) continue
+    const node = index?.byId.get(uid)
+    rows.push({
+      uid,
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right,
+      blockType: node?.blockType ?? 'bullet',
+      descendant: descendants.has(uid),
+    })
+  }
+  return rows
+}
+
+/** 自动滚动挂载新行后刷新落点，避免继续使用滚动前的坐标。 */
+export function refreshDragRows() {
+  const session = dragSession
+  if (!session || !writeDom.container || !session.dragged) return
+  session.rows = dragRows(writeDom.container, session.store, session.docPath, session.descendants)
+  computeDropTarget(session)
+}
+
 function computeDropTarget(session: DragSession): void {
   const scroller = writeDom.scroller
   const scrollRect = scroller ? scroller.getBoundingClientRect() : null
@@ -1329,7 +1321,7 @@ function computeDropTarget(session: DragSession): void {
             else if (rel > 0.72) mode = 'after'
             else mode = 'inside'
           }
-        } else if (y > rows[rows.length - 1].bottom) {
+        } else if (y > rows[rows.length - 1].bottom && scroller && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) {
           mode = 'root'
           targetUid = null
         } else if (y < rows[0].top && y >= rows[0].top - 40) {
@@ -1405,24 +1397,7 @@ export function beginLoreDrag(store: LoreStore, docPath: string, sourceUid: stri
   if (index) {
     for (const node of loreDescendants(index, sourceUid)) descendants.add(node.uid)
   }
-  const rows: DragCacheRow[] = []
-  const rowEls = container.querySelectorAll<HTMLElement>('.rl-row[data-uid]')
-  for (const el of Array.from(rowEls)) {
-    const uid = el.dataset.uid
-    if (!uid) continue
-    const rect = el.getBoundingClientRect()
-    if (rect.height <= 0) continue
-    const node = index?.byId.get(uid)
-    rows.push({
-      uid,
-      top: rect.top,
-      bottom: rect.bottom,
-      left: rect.left,
-      right: rect.right,
-      blockType: node?.blockType ?? 'bullet',
-      descendant: descendants.has(uid),
-    })
-  }
+  const rows = dragRows(container, store, docPath, descendants)
   if (!rows.length) return
   const keyHandler = (event: KeyboardEvent): void => {
     if (event.key === 'Escape' && dragSession) {
@@ -1525,7 +1500,7 @@ let overlaySlotSeq = 0
 
 /**
  * 为 LinkPicker / ContextMenu 申请渲染归属：同一时刻仅第一个挂载者渲染；
- * 若它卸载（例如切到阅读视图），其余已挂载实例自动接管。
+ * 若它卸载，其余已挂载实例自动接管。
  */
 export function useOverlayOwner(key: 'linkPicker' | 'contextMenu'): VueRef<boolean> {
   const mine = vueRef(false)
@@ -1551,8 +1526,10 @@ export function useOverlayOwner(key: 'linkPicker' | 'contextMenu'): VueRef<boole
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useLoreStore } from './lore-context'
+import { vLabel } from './common/label'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { DELETE_EMPTY_ROW, MERGE_ROW, PASTE_LINES, useLoreStore } from './lore-context'
+import NodeAnnotation from './NodeAnnotation.vue'
 import { loreSibling } from '../core/tree'
 
 const props = defineProps<{
@@ -1565,11 +1542,17 @@ const props = defineProps<{
 
 const store = useLoreStore()
 const elRef = ref<HTMLElement | null>(null)
+const deleteEmptyRow = inject(DELETE_EMPTY_ROW)
+const mergeRow = inject(MERGE_ROW)
+const pasteLines = inject(PASTE_LINES)
+const annotation = ref<InstanceType<typeof NodeAnnotation> | null>(null)
+const annotationOpen = ref(false)
 
 const INPUT_DEBOUNCE_MS = 160
 
 let pendingTimer: ReturnType<typeof setTimeout> | null = null
 let lastCommitted = props.node.markdown
+let committedHtml: string | null = null
 let composing = false
 let pendingExternal = false
 let unregister: (() => void) | null = null
@@ -1651,14 +1634,9 @@ function domHtmlFor(node: LoreNode): string {
 function postProcess(el: HTMLElement): void {
   el.querySelectorAll<HTMLElement>('span.rl-link').forEach((span) => {
     span.setAttribute('contenteditable', 'false')
-    const raw = span.getAttribute('data-md') ?? ''
-    if (span.classList.contains('is-unresolved')) span.title = `目标未解析（可能已失效）：${raw}`
-    else if (span.classList.contains('is-unsupported')) span.title = `不支持该链接协议：${raw}`
-    else span.title = `点击打开：${raw}`
   })
   el.querySelectorAll<HTMLElement>('a.rl-external-link').forEach((anchor) => {
     anchor.setAttribute('contenteditable', 'false')
-    anchor.title = anchor.getAttribute('href') ?? ''
   })
   el.querySelectorAll<HTMLImageElement>('img.rl-image').forEach((img) => {
     img.setAttribute('contenteditable', 'false')
@@ -1676,6 +1654,7 @@ function syncDomFromNode(): void {
   el.innerHTML = domHtmlFor(props.node)
   postProcess(el)
   applyFallbackMarks(el)
+  committedHtml = focused ? el.innerHTML : null
   if (focused) setLoreCaret(el, atEnd ? 'end' : Math.min(oldCaret, totalEditorUnits(el)))
 }
 
@@ -1692,6 +1671,8 @@ function flushNow(options?: { group?: string | null }): boolean {
   const el = elRef.value
   if (!el) return true
   const uid = props.node.uid
+  // 只进入批注时保留原行内语法，例如多行引用，不把展示用 <br> 反写进正文。
+  if (el.innerHTML === committedHtml) return true
   const md = readEditorMarkdown(el)
   if (md === lastCommitted) return true
   const current = store.getNode(props.docPath, uid)
@@ -1715,6 +1696,7 @@ function flushNow(options?: { group?: string | null }): boolean {
   }
   const fresh = store.getNode(props.docPath, uid)
   lastCommitted = fresh?.markdown ?? md
+  committedHtml = el.innerHTML
   return true
 }
 
@@ -1729,6 +1711,7 @@ function scheduleFlush(): void {
 /* ------------------------------ 输入 / IME ------------------------------ */
 
 function onInput(event: Event): void {
+  verticalColumn = null
   const ev = event as InputEvent
   if (composing || ev.isComposing) return
   if (!detectLinkTrigger()) scheduleFlush()
@@ -1756,22 +1739,33 @@ function onCompositionEnd(): void {
       lastCommitted = props.node.markdown
       syncDomFromNode()
     }
-    if (!detectLinkTrigger()) scheduleFlush()
+    if (document.activeElement !== elRef.value) {
+      flushNow()
+      elRef.value.contentEditable = 'false'
+    } else if (!detectLinkTrigger()) scheduleFlush()
     refreshLoreEditorState()
   })
 }
 
 /* ------------------------------ 焦点 / 失焦 ------------------------------ */
 
+function activateEditor(event?: PointerEvent): void {
+  const el = elRef.value
+  if (!el || el.isContentEditable || (event && event.button !== 0) || (event?.target as Element | undefined)?.closest('a, .rl-link, img')) return
+  el.contentEditable = 'true'
+}
+
 function onFocus(): void {
   const el = elRef.value
   if (!el) return
+  activateEditor()
   if (!composing && lastCommitted !== props.node.markdown) {
     lastCommitted = props.node.markdown
     el.innerHTML = domHtmlFor(props.node)
     postProcess(el)
     applyFallbackMarks(el)
   }
+  if (!composing && !pendingTimer) committedHtml = el.innerHTML
   if (store.state.activeDocPath === props.docPath && store.state.activeUid !== props.node.uid) {
     store.selectNode(props.docPath, props.node.uid, { recordHistory: false, reveal: false })
   }
@@ -1790,6 +1784,7 @@ function onBlur(): void {
   const ok = flushNow()
   const el = elRef.value
   if (ok && el && lastCommitted === '' && el.innerHTML.trim() !== '') el.innerHTML = ''
+  if (el) el.contentEditable = 'false'
   refreshLoreEditorState()
 }
 
@@ -1802,6 +1797,7 @@ function onMouseUp(): void {
 }
 
 function onMouseDown(event: MouseEvent): void {
+  verticalColumn = null
   const target = event.target as HTMLElement | null
   if (
     target &&
@@ -1967,10 +1963,25 @@ function splitAtCaret(): void {
   if (!split) return
   const newUid = store.splitNode(props.docPath, props.node.uid, split.before, split.after)
   if (!newUid) {
-    showLoreHint('该位置无法拆分为节点（标题/引用/文本节点内容不能为空）')
+    showLoreHint('该位置无法拆分为节点')
     return
   }
   void revealAndFocusLoreRow(newUid, 'start')
+}
+
+async function openAnnotation(): Promise<void> {
+  if (!flushNow()) return
+  annotationOpen.value = true
+  await nextTick()
+  annotation.value?.focus()
+}
+
+function newRowAfterAnnotation(): void {
+  const node = store.getNode(props.docPath, props.node.uid)
+  if (!node) return
+  const uid = store.splitNode(props.docPath, node.uid, node.markdown, '')
+  if (uid) void revealAndFocusLoreRow(uid, 'start')
+  else showLoreHint('该位置无法新建节点')
 }
 
 function softBreak(): void {
@@ -2016,34 +2027,52 @@ function backspaceAtStart(): void {
     })
     return
   }
-  const mergeOffset = unitsOfNode(prev)
-  const merged = prev.markdown + current.markdown
-  const ok = store.mergeNodeWithPrevious(props.docPath, uid, merged)
-  if (!ok) {
-    showLoreHint('无法合并到上一节点（标题或图片节点不可合并）')
-    return
-  }
-  void nextTick(() => {
-    focusLoreRow(prev.uid, mergeOffset)
-  })
+  mergeRow?.(props.docPath, uid, unitsOfNode(prev))
 }
 
-function moveFocus(dir: -1 | 1, offset: 'start' | 'end'): void {
-  const container = writeDom.container
-  if (!container) return
-  const rows = Array.from(container.querySelectorAll<HTMLElement>('.rl-row[data-uid]'))
-  let i = rows.findIndex((row) => row.dataset.uid === props.node.uid)
-  if (i < 0) return
-  for (let step = 0; step < rows.length; step++) {
-    i += dir
-    const row = rows[i]
-    if (!row) return
-    const uid = row.dataset.uid
-    if (!uid) continue
-    if (!row.querySelector('.rl-row__text[contenteditable="true"]')) continue
-    focusLoreRow(uid, offset)
-    return
+function visualLines(el: HTMLElement) {
+  const range = el.ownerDocument.createRange()
+  range.selectNodeContents(el)
+  return Array.from(range.getClientRects()).filter(r => r.height > 0)
+}
+
+function verticalMove(event: KeyboardEvent, el: HTMLElement, sel: Selection, dir: -1 | 1) {
+  const lines = visualLines(el)
+  const edge = dir < 0 ? lines[0] : lines.at(-1)
+  const caret = sel.getRangeAt(0).getClientRects()[0]
+  if (edge && caret?.height) {
+    const y = caret.top + caret.height / 2
+    if (dir < 0 ? y > edge.bottom : y < edge.top) {
+      verticalColumn = null
+      return // 软换行或自动换行的内部仍由浏览器处理。
+    }
   }
+  const uid = writeDom.neighbor?.(props.node.uid, dir)
+  if (!uid) return
+  event.preventDefault()
+  const x = verticalColumn?.field === el ? verticalColumn.x :
+    caret?.left ?? (loreCaretOffset(el) ? edge?.right : edge?.left) ?? el.getBoundingClientRect().left
+  const place = () => {
+    const next = findRowTextEl(uid)
+    if (!next || next.ownerDocument.activeElement !== next) return
+    verticalColumn = { field: next, x }
+    const rects = visualLines(next)
+    const line = dir < 0 ? rects.at(-1) : rects[0]
+    if (!line) return
+    const rect = next.getBoundingClientRect()
+    const px = Math.max(rect.left + 2, Math.min(x, rect.right - 2))
+    const py = line.top + line.height / 2
+    const doc = next.ownerDocument
+    const hit = doc.caretPositionFromPoint?.(px, py)
+    if (hit && next.contains(hit.offsetNode)) doc.getSelection()?.collapse(hit.offsetNode, hit.offset)
+    else {
+      const range = doc.caretRangeFromPoint?.(px, py)
+      if (range && next.contains(range.startContainer)) doc.getSelection()?.collapse(range.startContainer, range.startOffset)
+    }
+  }
+  const edgeOffset = dir < 0 ? 'end' : 'start'
+  if (focusLoreRow(uid, edgeOffset)) place()
+  else void revealAndFocusLoreRow(uid, edgeOffset).then(place)
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -2055,6 +2084,7 @@ function onKeydown(event: KeyboardEvent): void {
   const mod = event.ctrlKey || event.metaKey
   const key = event.key
   const lower = key.toLowerCase()
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') verticalColumn = null
 
   if (mod && (lower === 'z' || lower === 'y')) {
     event.preventDefault()
@@ -2066,13 +2096,6 @@ function onKeydown(event: KeyboardEvent): void {
     event.preventDefault()
     event.stopPropagation()
     applyLiveFormat(lower === 'b' ? 'bold' : lower === 'i' ? 'italic' : 'underline')
-    return
-  }
-  if (mod && key === 'Enter') {
-    event.preventDefault()
-    event.stopPropagation()
-    if (!flushNow()) return
-    store.selectNode(props.docPath, props.node.uid, { switchView: 'detail' })
     return
   }
   if (event.altKey && (key === 'ArrowUp' || key === 'ArrowDown')) {
@@ -2104,6 +2127,12 @@ function onKeydown(event: KeyboardEvent): void {
   if (key === 'Enter' && event.shiftKey) {
     event.preventDefault()
     event.stopPropagation()
+    void openAnnotation()
+    return
+  }
+  if (key === 'Enter' && event.altKey) {
+    event.preventDefault()
+    event.stopPropagation()
     softBreak()
     return
   }
@@ -2113,9 +2142,15 @@ function onKeydown(event: KeyboardEvent): void {
     splitAtCaret()
     return
   }
-  if (key === 'Backspace' && !mod && !event.altKey) {
+  if ((key === 'Backspace' || key === 'Delete') && !mod && !event.altKey) {
     const sel = window.getSelection()
-    if (sel && sel.isCollapsed && sel.rangeCount && loreCaretOffset(el) === 0) {
+    if (!sel?.isCollapsed || !sel.rangeCount || !el.contains(sel.anchorNode)) return
+    // 浏览器在清空 contenteditable 后可能留一个 <br>。长按只清空，松开再按才删除整行。
+    if (editorIsBlank(el)) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat && flushNow()) deleteEmptyRow?.(props.docPath, props.node.uid)
+    } else if (key === 'Backspace' && loreCaretOffset(el) === 0) {
       event.preventDefault()
       event.stopPropagation()
       backspaceAtStart()
@@ -2126,15 +2161,7 @@ function onKeydown(event: KeyboardEvent): void {
     if (mod || event.altKey || event.shiftKey) return
     const sel = window.getSelection()
     if (!sel || !sel.isCollapsed || !sel.rangeCount || !el.contains(sel.anchorNode)) return
-    const offset = loreCaretOffset(el)
-    const total = totalEditorUnits(el)
-    if (key === 'ArrowUp' && offset <= 0) {
-      event.preventDefault()
-      moveFocus(-1, 'end')
-    } else if (key === 'ArrowDown' && offset >= total) {
-      event.preventDefault()
-      moveFocus(1, 'start')
-    }
+    verticalMove(event, el, sel, key === 'ArrowUp' ? -1 : 1)
   }
 }
 
@@ -2177,12 +2204,7 @@ async function onPaste(event: ClipboardEvent): Promise<void> {
   if (!trimmed) return
   if (/\r?\n/.test(trimmed)) {
     if (!flushNow()) return
-    const ids = store.pastePlainText(props.docPath, props.node.uid, 'after', text)
-    if (!ids.length) {
-      showLoreHint('无法粘贴：内容在当前位置无法表示')
-      return
-    }
-    void revealAndFocusLoreRow(ids[0] ?? '', 'end')
+    if (elRef.value) pasteLines?.(props.docPath, props.node.uid, text, elRef.value)
     return
   }
   const single = text.replace(/\r?\n/g, ' ')
@@ -2205,7 +2227,8 @@ onMounted(() => {
   const docPath = props.docPath
   unregister = registerLoreEditor(docPath, uid, {
     el: () => elRef.value,
-    flush: (options) => flushNow(options),
+    flush: (options) => (annotation.value?.flush() ?? true) &&
+      (!el.isContentEditable && !pendingTimer ? true : flushNow(options)),
   })
 })
 
@@ -2274,40 +2297,59 @@ const placeholderText = computed(() => props.placeholder || '输入内容，回�
 </script>
 
 <template>
-  <div
-    ref="elRef"
-    class="rl-row__text"
-    :class="{ 'is-empty': !node.markdown }"
-    contenteditable="true"
-    spellcheck="false"
-    role="textbox"
-    aria-multiline="true"
-    :aria-label="placeholderText"
-    :data-placeholder="placeholderText"
-    @input="onInput"
-    @keydown="onKeydown"
-    @keyup="onKeyup"
-    @mousedown="onMouseDown"
-    @mouseup="onMouseUp"
-    @click="onClick"
-    @focus="onFocus"
-    @blur="onBlur"
-    @compositionstart="onCompositionStart"
-    @compositionend="onCompositionEnd"
-    @beforeinput="onBeforeInput"
-    @paste="onPaste"
-  ></div>
+  <div class="rl-row__editor">
+    <div
+      ref="elRef"
+      class="rl-row__text"
+      :class="{ 'is-empty': !node.markdown }"
+      contenteditable="false"
+      tabindex="0"
+      @pointerdown="activateEditor"
+      spellcheck="false"
+      role="textbox"
+      aria-multiline="true"
+      :aria-placeholder="placeholderText"
+      v-label="node.markdown ? undefined : placeholderText"
+      :data-placeholder="placeholderText"
+      @input="onInput"
+      @keydown="onKeydown"
+      @keyup="onKeyup"
+      @mousedown="onMouseDown"
+      @mouseup="onMouseUp"
+      @click="onClick"
+      @focus="onFocus"
+      @blur="onBlur"
+      @compositionstart="onCompositionStart"
+      @compositionend="onCompositionEnd"
+      @beforeinput="onBeforeInput"
+      @paste="onPaste"
+    ></div>
+    <NodeAnnotation
+      v-if="annotationOpen || node.annotation"
+      ref="annotation"
+      :node="node"
+      @focusin="annotationOpen = true"
+      @close="annotationOpen = false"
+      @back="elRef && setLoreCaret(elRef, 'end')"
+      @enter="newRowAfterAnnotation"
+      @history="handleUndoRedo"
+    />
+  </div>
 </template>
 
 <style scoped>
-.rl-row__text {
+.rl-row__editor {
   flex: 1 1 auto;
   min-width: 40px;
+}
+
+.rl-row__text {
   min-height: 1.55em;
   padding: 1px 2px;
   color: var(--rl-text);
-  font-size: 0.93rem;
-  line-height: 1.62;
+  font-family: var(--rl-font-content);
+  font-size: inherit;
+  line-height: var(--rl-writing-leading, 1.7);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -2315,6 +2357,7 @@ const placeholderText = computed(() => props.placeholder || '输入内容，回�
   border-radius: var(--rl-radius-s);
   caret-color: var(--rl-accent);
   user-select: text;
+  cursor: text;
 }
 
 .rl-row__text:empty::before {
@@ -2358,13 +2401,14 @@ const placeholderText = computed(() => props.placeholder || '输入内容，回�
   display: inline-block;
   max-width: 100%;
   margin: 0 1px;
-  padding: 0 5px;
-  border-radius: var(--rl-radius-s);
-  color: var(--rl-accent);
-  background: color-mix(in srgb, var(--rl-accent) 11%, transparent);
-  border: 1px solid color-mix(in srgb, var(--rl-accent) 26%, transparent);
-  font-size: 0.9em;
+  color: var(--link-color, var(--text-accent));
+  text-decoration: var(--link-decoration, underline);
+  text-underline-offset: 3px;
+  font-size: inherit;
   line-height: 1.5;
+  border: 0;
+  padding: 0;
+  background: transparent;
   vertical-align: baseline;
   white-space: nowrap;
   overflow: hidden;

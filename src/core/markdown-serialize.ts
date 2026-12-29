@@ -10,6 +10,7 @@
  * - 块 ID 仅在 `node.blockId` 存在时写回行尾 ` ^id`（空正文为 `^id`）。
  */
 
+import { encodeNodeBody } from './node-content'
 import type {
   LoreDocument,
   LoreNode,
@@ -70,7 +71,8 @@ export function serializeLoreNodeLine(
   const eol = options.eol ?? '\n'
   const includeId = options.includeBlockId !== false
   const id = includeId && node.blockId ? String(node.blockId) : ''
-  const markdown = String(node.markdown ?? '')
+  const listItem = node.blockType === 'bullet' || node.blockType === 'empty'
+  const markdown = encodeNodeBody(node.markdown, node.annotation, listItem)
 
   switch (node.blockType) {
     case 'bullet': {
@@ -139,7 +141,7 @@ export function serializeLoreDocument(doc: LoreDocument, options: SerializeLoreO
     out.push(doc.titleLine)
   }
 
-  let emittedAnyNode = false
+  let previous: LoreNode | undefined
 
   const pushCanonical = (node: LoreNode, indentCols: number): void => {
     const line = serializeLoreNodeLine(node, indentCols, { eol })
@@ -149,8 +151,10 @@ export function serializeLoreDocument(doc: LoreDocument, options: SerializeLoreO
   const walk = (node: LoreNode, nonHeadingAncestors: number): void => {
     const indentCols = nonHeadingAncestors * indentStep
     const source = node.source
+    // 连续同缩进的引用在 Markdown 中属于同一块。保留原有分隔，结构编辑后缺失时补一行。
+    const separate = separateQuotes(previous, node)
     if (preserveRaw) {
-      const blanks = clampInt(source?.blankBefore ?? 0, 0, 0)
+      const blanks = clampInt(source?.blankBefore ?? 0, 0, separate ? 1 : 0)
       for (let b = 0; b < blanks; b++) out.push('')
       if (source && !source.dirty && Array.isArray(source.rawLines) && source.rawLines.length > 0) {
         for (const raw of source.rawLines) out.push(String(raw))
@@ -158,10 +162,10 @@ export function serializeLoreDocument(doc: LoreDocument, options: SerializeLoreO
         pushCanonical(node, indentCols)
       }
     } else {
-      if (node.blockType === 'heading' && node.parentId === null && emittedAnyNode) out.push('')
+      if (separate || (node.blockType === 'heading' && node.parentId === null && previous)) out.push('')
       pushCanonical(node, indentCols)
     }
-    emittedAnyNode = true
+    previous = node
 
     const childBase = nonHeadingAncestors + (node.blockType === 'heading' ? 0 : 1)
     const kids = index.children.get(node.uid) ?? []
@@ -195,8 +199,11 @@ export function serializeNodeSubtreeMarkdown(
 
   const lines: string[] = []
   let count = 0
+  let previous: LoreNode | undefined
 
   const walk = (node: LoreNode, indentCols: number): void => {
+    if (separateQuotes(previous, node)) lines.push('')
+    previous = node
     lines.push(serializeLoreNodeLine(node, indentCols, { includeBlockId: !stripBlockIds, eol: '\n' }))
     count++
     const childIndent = indentCols + (node.blockType === 'heading' ? 0 : indentStep)
@@ -218,7 +225,14 @@ export function serializeClipboardMarkdown(
   const parts: string[] = []
   for (const uid of uids) {
     const sub = serializeNodeSubtreeMarkdown(index, uid, { stripBlockIds, baseIndentCols: 0 })
-    if (sub.markdown) parts.push(sub.markdown)
+    if (sub.markdown) {
+      if (parts.at(-1)?.split('\n').at(-1)?.startsWith('> ') && sub.markdown.startsWith('> ')) parts.push('')
+      parts.push(sub.markdown)
+    }
   }
   return parts.join('\n')
+}
+
+export function separateQuotes(previous: LoreNode | undefined, next: LoreNode): boolean {
+  return previous?.blockType === 'quote' && next.blockType === 'quote' && previous.parentId === next.parentId
 }

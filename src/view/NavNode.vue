@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 目录树递归节点（NavNode）。
  *
@@ -8,7 +9,7 @@
  * 能力：
  * - 无限层级缩进与引导线：`loreNavIndentPx` / `loreNavGuideX`（core/nav-tree.ts，按导航列宽切换宽/窄档）；
  * - 折叠：`state.navFoldKeys` 的 `${docPath}#${nodeUiKey(node, pathIndex)}`；折叠后不渲染子树（控制大目录渲染量）；
- * - 当前条目高亮（`.is-active`）、权重图标（`effectiveWeightOf`，非标准权重才显示）；
+ * - 当前条目高亮（`.is-active`）；
  * - 检索态：仅渲染 `searchResult.keepIds` 内的命中 + 祖先；命中祖先强制展开；命中标题用 `<mark>` 高亮；
  * - 拖拽：拖动节点到其他行（前 / 后 / 内部）→ `store.moveNode(docPath, src, target, zone, { allowRoot: true })`；
  *   跨文档 / 拖到自身不显示落点；拖拽状态由 NavPane `provide('rlNavDrag')` 共享（独立使用时可缺省）。
@@ -21,7 +22,6 @@ import type { LoreNode } from '../core/types'
 import { nodeUiKey } from '../core/tree'
 import { highlightSegments } from '../core/search'
 import { kindOf } from '../core/kinds'
-import { entryWeightMeta } from '../core/weights'
 import {
   LORE_NAV_WIDE_THRESHOLD,
   loreNavDepthCap,
@@ -71,6 +71,7 @@ interface NavMenuPayload {
   event: MouseEvent
   /** true = 由行尾「⋯」按钮触发（目录操作菜单：聚焦 / 下钻 / 新建 / 删除等）。 */
   viaMore?: boolean
+  folded?: boolean
 }
 
 interface NavMovedPayload {
@@ -143,7 +144,7 @@ const visibleChildRows = computed(() => {
 const hasChildren = computed(() => children.value.length > 0)
 const hasVisibleChildren = computed(() => visibleChildRows.value.length > 0)
 
-/* ------------------------------ 折叠 / 高亮 / 权重 ------------------------------ */
+/* ------------------------------ 折叠 / 高亮 ------------------------------ */
 
 const uiKey = computed(() => (node.value ? nodeUiKey(node.value, props.pathIndex) : ''))
 const foldKey = computed(() => `${props.docPath}#${uiKey.value}`)
@@ -155,11 +156,6 @@ const isActive = computed(() => {
   return !!s && s.activeDocPath === props.docPath && s.activeUid === props.uid
 })
 
-const weight = computed(() => {
-  if (!store || !node.value) return 'standard'
-  return store.effectiveWeightOf(props.docPath, props.uid)
-})
-const weightMeta = computed(() => entryWeightMeta(weight.value))
 const kind = computed(() => kindOf(node.value))
 
 const wide = computed(() => (state.value?.ui.widths.nav ?? 0) >= LORE_NAV_WIDE_THRESHOLD)
@@ -176,11 +172,10 @@ const groupStyle = computed(() =>
   guideX.value != null ? { '--rl-nav-guide-x': `${guideX.value}px` } : undefined
 )
 
-const tooltip = computed(() => {
+const description = computed(() => {
   const n = node.value
   if (!n) return ''
   const bits: string[] = []
-  if (weight.value !== 'standard') bits.push(`权重：${weightMeta.value.label}`)
   if (n.tags?.length) bits.push(`标签：${n.tags.join(' / ')}`)
   return bits.length ? `${label.value} · ${bits.join(' · ')}` : label.value
 })
@@ -198,13 +193,13 @@ function toggleFold(): void {
 
 function onContextMenu(e: MouseEvent): void {
   if (!node.value) return
-  emit('menu', { docPath: props.docPath, uid: props.uid, event: e })
+  emit('menu', { docPath: props.docPath, uid: props.uid, folded: folded.value, event: e })
 }
 
 function onMoreClick(e: MouseEvent): void {
   e.stopPropagation()
   if (!node.value) return
-  emit('menu', { docPath: props.docPath, uid: props.uid, event: e, viaMore: true })
+  emit('menu', { docPath: props.docPath, uid: props.uid, folded: folded.value, event: e, viaMore: true })
 }
 
 /* ------------------------------ 拖拽 ------------------------------ */
@@ -359,9 +354,8 @@ function forwardMoved(payload: NavMovedPayload): void {
         type="button"
         class="rl-nav-node__fold"
         :class="{ 'is-folded': folded }"
-        :aria-label="(folded ? '展开 ' : '折叠 ') + label"
+        v-label="(folded ? '展开 ' : '折叠 ') + label"
         :aria-expanded="!folded"
-        :title="folded ? '展开子条目' : '折叠子条目'"
         @click.stop="toggleFold"
       >
         <svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true">
@@ -395,8 +389,7 @@ function forwardMoved(payload: NavMovedPayload): void {
         :class="{ 'is-active': isActive, 'is-hit': isHit }"
         :data-uid="uid"
         :data-kind="kind.kind"
-        :data-weight="weight"
-        :title="tooltip"
+        :aria-description="description"
         :aria-current="isActive ? 'true' : undefined"
         draggable="true"
         @dragstart="onDragStart"
@@ -413,67 +406,14 @@ function forwardMoved(payload: NavMovedPayload): void {
         <span
           v-if="capped"
           class="rl-nav-depth"
-          :aria-label="`第 ${depth + 1} 层`"
-          :title="`第 ${depth + 1} 层`"
+          v-label="`第 ${depth + 1} 层`"
         >L{{ depth + 1 }}</span>
-        <span
-          v-if="weight !== 'standard'"
-          class="rl-nav-weight"
-          :class="`is-${weight}`"
-          :title="`权重：${weightMeta.label}`"
-        >
-          <svg
-            v-if="weight === 'core'"
-            width="12"
-            height="12"
-            viewBox="0 0 12 12"
-            aria-hidden="true"
-          >
-            <path d="M6 .9 7.42 4.58 11.1 6 7.42 7.42 6 11.1 4.58 7.42.9 6l3.68-1.42Z" fill="currentColor" />
-            <circle cx="6" cy="6" r="1.2" fill="var(--rl-bg, var(--background-primary))" />
-          </svg>
-          <svg
-            v-else-if="weight === 'key'"
-            width="12"
-            height="12"
-            viewBox="0 0 12 12"
-            aria-hidden="true"
-          >
-            <circle cx="6" cy="6" r="4.1" fill="none" stroke="currentColor" stroke-width="1.3" />
-            <circle cx="6" cy="6" r="1.35" fill="currentColor" />
-          </svg>
-          <svg
-            v-else-if="weight === 'accent'"
-            width="12"
-            height="12"
-            viewBox="0 0 12 12"
-            aria-hidden="true"
-          >
-            <path d="M3.9 2.2 6.9 6 3.9 9.8.9 6Z" fill="currentColor" />
-            <path d="M8.7 3.2 11.4 6 8.7 8.8 6 6Z" fill="currentColor" opacity=".62" />
-          </svg>
-          <svg
-            v-else-if="weight === 'trivial'"
-            width="12"
-            height="12"
-            viewBox="0 0 12 12"
-            aria-hidden="true"
-          >
-            <circle cx="4.4" cy="7.2" r="1.8" fill="currentColor" />
-            <circle cx="9.2" cy="4" r="1" fill="currentColor" opacity=".75" />
-            <circle cx="9.7" cy="8.8" r=".65" fill="currentColor" opacity=".55" />
-          </svg>
-          <svg v-else width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-            <circle cx="6" cy="6" r="2.2" fill="currentColor" />
-          </svg>
-        </span>
       </button>
 
       <button
         type="button"
         class="rl-nav-node__more"
-        title="目录操作（聚焦 / 下钻 / 新建 / 删除）"
-        :aria-label="`${label || '节点'} 的目录操作`"
+        v-label="`${label || '节点'} 的目录操作`"
         @click="onMoreClick"
       >⋯</button>
     </div>
@@ -507,6 +447,8 @@ function forwardMoved(payload: NavMovedPayload): void {
   min-width: 0;
 }
 
+.rl-nav-row button { box-shadow: none }
+.rl-nav-row.is-active .rl-nav-node__label { font-weight: 600; color: var(--text-accent) }
 .rl-nav-row {
   position: relative;
   display: flex;
@@ -527,7 +469,7 @@ function forwardMoved(payload: NavMovedPayload): void {
 }
 
 .rl-nav-row.is-active {
-  background: var(--rl-bg-active, var(--background-modifier-active-hover, var(--background-modifier-hover)));
+  background: var(--rl-accent-soft);
   color: var(--rl-text, var(--text-normal, #222222));
   box-shadow: inset 2px 0 0 var(--rl-accent, var(--interactive-accent));
 }
@@ -671,36 +613,6 @@ function forwardMoved(payload: NavMovedPayload): void {
   font-style: normal;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
-}
-
-.rl-nav-weight {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  margin-left: 1px;
-  opacity: 0.88;
-}
-
-.rl-nav-weight.is-core {
-  color: var(--lw-cyan, #47d7e8);
-  opacity: 1;
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--lw-cyan, #47d7e8) 45%, transparent));
-}
-
-.rl-nav-weight.is-key {
-  color: var(--lw-cyan-soft, #5ce1f2);
-  opacity: 0.95;
-}
-
-.rl-nav-weight.is-accent {
-  color: var(--lw-moon, #96b6ff);
-  opacity: 0.72;
-}
-
-.rl-nav-weight.is-trivial {
-  color: var(--lw-violet, #8c7bff);
-  opacity: 0.58;
 }
 
 .rl-nav-node__more {

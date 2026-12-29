@@ -3,7 +3,7 @@
 > 版本：v1.0（2026-12-25）｜维护者：架构师｜状态：**冻结**（并行开发以此为准）
 > 适用工程：`obsidian-plugin/`（独立 Obsidian 插件工程；不修改 Electron 桌面端，不从父项目跨目录 import）
 > 方案依据：`docs/08-Obsidian插件_20261225/Obsidian设定插件完整方案_20261225.md`；勘察依据：`obsidian-plugin/docs/reuse-map.md`、`obsidian-plugin/docs/environment.md`
-> 已确认默认决策：设定数据以 Markdown 笔记为真源；标签/权重/关系/UI 状态放插件 `data.json`；人物等跨模块对象映射为仓库任意 Markdown 笔记；交付构建产物与安装脚本，不直接改动真实 Obsidian 库；原版「关系星系」3D 关系图与「恍然梦」AI 不在范围内。
+> 已确认默认决策：设定数据以 Markdown 笔记为真源；标签/关系/UI 状态放插件 `data.json`；人物等跨模块对象映射为仓库任意 Markdown 笔记；交付构建产物与安装脚本，不直接改动真实 Obsidian 库；原版「关系星系」3D 关系图与「恍然梦」AI 不在范围内。
 
 **阅读方式**
 
@@ -33,7 +33,7 @@
 | 引用行 | 同缩进连续 `>` 行合并为一个 `quote` 节点，`markdown` 用 `\n` 连接 | `浮世地域集.md` 41-42 合并、442 与 600 各自成节点；未修改时保留原始行（含第二行的前导空格） |
 | 块 ID | `^rl-xxxxxx` 懒生成；已有 ID（如 `^lingneng`）**复用**；一行绝不追加第二个 ID | 触发时机见 1.3；普通节点保持干净 |
 | 标题级别真源 | **Markdown 为真源**（bullet 的 `### ` 前缀、heading 的 `#` 行）；`meta.nodes[..].heading` 仅兼容缓存 | 避免 Obsidian 原生编辑与 `data.json` 分叉 |
-| 折叠持久化 | `ui.folded[docPath]` 存 **UI 键**：有块 ID 用 `b:<blockId>`，否则弱键 `w:<hash>` | 不给折叠而强迫生成块 ID；弱键未命中则丢弃（可接受） |
+| 折叠持久化 | `ui.folded[docPath]` 保存折叠节点的 **UI 键**。空数组表示明确选择全部展开，旧数据缺键时尊重已有阅读位置、导图视口和上次活动文档。仅首次直接进入新文档的导图时计算初始折叠。节点有块 ID 用 `b:<blockId>`，否则弱键 `w:<hash>` | 不给折叠而强迫生成块 ID；弱键未命中则丢弃（可接受） |
 | 服务对象映射 | 人物等跨模块对象 = 仓库任意 Markdown 笔记（`note` 端点）；不限定文件夹 | 关系端点三类：`node` / `set` / `note` |
 | 数据存储 | `data.json`（插件目录）放 `{ version, settings, meta, ui }`；首次写入前备份到插件目录 `backups/` | 不写仓库隐藏文件；不改 `.obsidian` 其它配置 |
 | `isDesktopOnly` | **false**；不 `import 'electron'`；外链只用 `window.open(..., '_blank', 'noopener,noreferrer')` | 移动端兼容；`http://file/...` 不当作外链打开 |
@@ -69,8 +69,8 @@
 | 层 | 载体 | 内容 | 规则 |
 |---|---|---|---|
 | 真源（磁盘） | `设定/**/*.md` 原始文本 | 树结构、正文、标题级别、缩进、引用、图片行、块 ID | 未修改节点原样保留；仅当节点 `source.dirty=true` 或整篇规范化时按规范格式重写该节点 |
-| 真源（元数据） | `data.json` → `meta` | `nodes`（标签/显式权重/分类/图片 UI）、`tagMeta`、`relations`、`orphans` | 只存无法由 Markdown 唯一表达的信息；节点键 `${docPath}#${blockId}` |
-| 派生视图 | 内存 | `LoreDocument`、`LoreNodeIndex`、`effectiveWeight`、`kindOf`、`LoreSearchResult`、`LoreRelationView`、`LoreBacklinkIndex`、`LoreTreeLayoutResult` | 每次解析/结构编辑/元数据变化后重建；不持久化 |
+| 真源（元数据） | `data.json` → `meta` | `nodes`（标签/分类/图片 UI）、`tagMeta`、`relations`、`orphans` | 只存无法由 Markdown 唯一表达的信息；节点键 `${docPath}#${blockId}` |
+| 派生视图 | 内存 | `LoreDocument`、`LoreNodeIndex`、`kindOf`、`LoreSearchResult`、`LoreRelationView`、`LoreBacklinkIndex`、`LoreTreeLayoutResult` | 每次解析/结构编辑/元数据变化后重建；不持久化 |
 
 ### 1.2 `LoreNode` 字段
 
@@ -90,7 +90,6 @@
 | `rawLevel` | `number \| null` | 独立 heading 行的原始 `#` 数量（1-6）；其它节点 `null` |
 | `images` | `LoreImageRef[]` | 本节点涉及的图片（image 节点为 `[该图]`；行内图片也收录） |
 | `tags` | `string[]` | 从 `meta.nodes[key].tags` 水合的绑定标签（只读派生） |
-| `weight` | `EntryWeight \| null` | 从 meta 水合的**显式**权重；`null` = 跟随标签推导（`resolveEntryWeight`） |
 | `kind` | `LoreKindId \| null` | 从 meta 水合的**领域分类覆盖**；`null` = 启发式（`kindOf`） |
 | `source` | `LoreNodeSource` | 行级增量写回信息：`lineStart`/`lineEnd`（0-based，`-1` = 新建）、`rawLines`、`blankBefore`、`dirty` |
 
@@ -201,7 +200,7 @@
 | 删除线 | `~~文字~~` | `<s>` | 工具栏 S |
 | 字体颜色 | `<span style="color:#c0392b">文字</span>` | 同左（只允许 `color` / `background-color`） | 8 色见 `EDITOR_TEXT_COLORS`；清除颜色只去掉该属性 |
 | 底色 | `<span style="background-color:#fff3a3">文字</span>` | 同左 | 6 色见 `EDITOR_HIGHLIGHT_COLORS` |
-| 软换行 | `<br>` 或 `\n` | `<br>` | Shift+Enter |
+| 软换行 | `<br>` 或 `\n` | `<br>` | Alt+Enter |
 | 外链 | `[label](https://...)` | `<a class="rl-external-link" href="<url>" target="_blank" rel="noopener noreferrer" data-md="[label](url)">label</a>` | 仅 `isSafeExternalUrl(url)`（`^https?://` 且 hostname 不为 `file`）渲染为 `<a>`；否则渲染不可点击原子 `<span class="rl-link is-unsupported" data-rl-link="1" data-md="[label](url)">label</span>`（无 `href`；点击由委托提示「不支持该链接协议」，**不打开**）。`http://file/...` 归入此类 |
 | 外链图片 | `![alt](https://...)` | `<img class="rl-image" src alt data-md>` | 仅 `isSafeImageUrl(url)`（`https?://` 且 hostname 不为 `file`，或 `data:image/(png\|jpeg\|gif\|webp);base64,`）允许作为 `src`；否则无 `src` 显示占位 |
 | 附件图片 | `![[file.png]]` / `![[file.png\|300]]` | `<img class="rl-image" data-embed="1" data-target data-md>` | `src` 由 `inlineOptions.resolveEmbed(target)` 解析（store 提供，值须通过 `isSafeImageUrl` 或 `isSafeResourceUrl` 才输出 `src`，否则无 `src` 展示占位）；宽度写入 `width` 属性 |
@@ -230,9 +229,9 @@
   - `bullet`：`' '.repeat(indentCols) + '- ' + (heading ? '#'.repeat(heading) + ' ' : '') + markdown + idSuffix`；`markdown.trim() === ''` 时按空项输出 `indent + '-'`（有 id 时 `- ^id`）。
   - `empty`：**若 `markdown.trim()` 非空则按 `bullet` 输出正文**（`indent + '- ' + markdown + idSuffix`，防线；正常流程 store 已把非空 empty 归一为 bullet）；否则 `indent + '-'`（有块 ID 时 `indent + '- ^id'`，**不得**丢弃非空正文）。
   - `heading`：`'#'.repeat(rawLevel ?? Math.max(1, heading)) + ' ' + markdown + idSuffix`（独立标题零缩进；markdown 非空由 I6 保证）。
-  - `quote`：`markdown.split('\n')` 每行 `indent + '> ' + line`，`idSuffix` 加在最后一行行尾（各行非空且已 trim 由 I6 保证）。
+  - `quote`：`markdown.split('\n')` 每行 `indent + '> ' + line`，`idSuffix` 加在最后一行行尾（空引用使用空内容标记）。
   - `image`：`indent + markdown + idSuffix`。
-  - `text`：`' '.repeat(indentCols) + markdown + idSuffix`（与列表族同缩进规则；裸文本行按缩进归父；markdown 非空、不以行首块语法开头由 I6 保证，否则重解析会被分类成 heading/list/quote/image）。
+  - `text`：`' '.repeat(indentCols) + markdown + idSuffix`（与列表族同缩进规则；裸文本行按缩进归父；I6 保证正文不以行首块语法开头，否则重解析会被分类成 heading/list/quote/image）。
   - `idSuffix = blockId ? ' ^' + blockId : ''`（`markdown` 为空时用 `'^' + blockId` 避免多空格）。
   - **禁止**在 `serializeLoreDocument` 中自动修复或丢弃内容：内容不合法应在上游（store 的 `updateNodeMarkdown/mergeNodes/splitNode` 与写回前 `validateLoreTreeInvariants`）被拒绝。
 - **规范缩进**：`indentCols = 2 × 祖先中 `blockType !== 'heading'` 的数量`。因此标题的子节点从 0 缩进开始，列表根节点 0、其子级 2、孙级 4……；与解析的 rank 规则一致。
@@ -262,9 +261,9 @@ Markdown 秩规则（标题秩 1–6 < 列表族 1000+indent）决定了**并非
 | I5 | 连通 / 无环 / uid 唯一 | 每个节点从根可达且恰好访问一次（`cycle`）；`uid` 不重复（`duplicate-uid`）；`parentId` 指向存在的节点（`missing-parent`）；无环。 |
 | I6a | empty / bullet 内容 | `empty`：`markdown.trim() === ''` 且 `heading === 0`；`bullet`：`markdown.trim() !== ''` 且 `markdown === markdown.trim()`。违反：`empty-content` / `empty-heading`。 |
 | I6b | bullet 标题前缀歧义 | `bullet` 且 `heading === 0` 时 `markdown` 不得匹配 `/^#{1,6}\s/`（否则 `- # x` 会被重解析为 heading=1 且丢掉 `# ` 前缀）。违反：`bullet-heading`。 |
-| I6c | text 行分类 | `text`：`markdown` 非空且已 trim；不得匹配 `/^#{1,6}\s/`、`/^[-*+](?:[ \t]|$)/`、`/^>/`、整行图片 `^!\[[^\]]*\]\([^)\s]+\)$` 或 `^!\[\[([^\]]+)\]\]$`（否则重解析会变成 heading/bullet/quote/image）。`heading=0`、`rawLevel=null`。违反：`text-line`。 |
-| I6d | quote 行分类 | `quote`：`markdown` 非空；按 `\n` 切分的每一行都非空且已 trim（解析器逐行 trim 并跳过空 `>` 行；空 quote 会把子节点改挂）。违反：`quote-empty`。 |
-| I6e | heading 内容 | `heading`：`markdown` 非空且已 trim；`rawLevel ∈ 1..6`；`heading = min(3, rawLevel)`。违反：`heading-content` / `heading-level`。 |
+| I6c | text 行分类 | `text`：`markdown` 已 trim，允许清空；不得匹配 `/^#{1,6}\s/`、`/^[-*+](?:[ \t]|$)/`、`/^>/`、整行图片 `^!\[[^\]]*\]\([^)\s]+\)$` 或 `^!\[\[([^\]]+)\]\]$`（否则重解析会变成 heading/bullet/quote/image）。`heading=0`、`rawLevel=null`。违反：`text-line`。 |
+| I6d | quote 行分类 | `quote`：允许清空。非空时每行都非空且已 trim。违反：`quote-empty`。 |
+| I6e | heading 内容 | `heading`：`markdown` 已 trim，允许清空；`rawLevel ∈ 1..6`；`heading = min(3, rawLevel)`。违反：`heading-content` / `heading-level`。 |
 | I6f | image 语法 | `image`：`markdown` 是完整合法的图片写法（`parseInlineImage(markdown)` 非空且其 `raw === markdown`，并与 `images[0]` 一致）；`heading=0`、`rawLevel=null`。违反：`image-syntax`。 |
 | I6g | 块 ID 后缀 | 任意节点的 `markdown` 不得以可被 `extractBlockId` 识别的 ` ^id` 结尾（块 ID 只经 `node.blockId` / 行尾 idSuffix 表达，否则重解析会把末尾当块 ID 抽走）。违反：`block-id-suffix`。 |
 
@@ -279,7 +278,7 @@ Markdown 秩规则（标题秩 1–6 < 列表族 1000+indent）决定了**并非
 - 把 heading `indent` 到 bullet 下会零缩进输出并重解析回根/上级 heading 子节点 → **heading 不可 indent/outdent**；移动 heading 必须仍满足 I1/I3。
 - heading 已有 heading 子节点时再追加非 heading 兄弟/子节点，会被解析进最后一个 heading → **末尾子节点落点沿最后的 heading 子链下钻**（`resolveLastChildTarget`）；以 heading 为目标的 `after` 改为插入为其首个子节点。
 - 在 heading 之后、已有 heading 兄弟之后再插入非 heading 兄弟（`before` heading 且前面已有 heading 兄弟）→ 候选树违反 I2，动作返回 null。
-- 清空 `empty` 节点内容后仍写 `-` 会丢字 / 清空 `quote`/`text` 会写出空行导致节点消失 / `bullet` 输入 `# x` 或 `text` 输入 `- x` 会改变行分类 → 由 I6 与 store 归一/拒绝规则保证：`empty↔bullet` 自动互转；`quote` 行 trim/去空行；`text`/`quote`/`heading` 归一后为空或命中行首语法则拒绝；`image` 不可作为合并/拆分目标。
+- 清空 `empty` 节点内容后仍写 `-` 会丢字 / 清空 `quote`/`text` 会写出空行导致节点消失 / `bullet` 输入 `# x` 或 `text` 输入 `- x` 会改变行分类 → 由 I6 与 store 归一/拒绝规则保证：`empty↔bullet` 自动互转；`quote` 行 trim/去空行；`text`/`quote`/`heading` 清空时写入 `<!--rl:empty-->` 保持原类型和层级，重读时还原为空串，`text` 仍拒绝会改变行分类的输入；`image` 不可作为合并/拆分目标。
 
 **统一校验流程（所有结构动作）**
 
@@ -327,13 +326,12 @@ interface LoreDocMeta {
 
 interface LoreNodeMeta {
   tags?: string[]                  // 去重、≤12 个、每个 ≤20 字
-  weight?: EntryWeight | null      // 显式权重；null/缺省 = 跟随标签推导
   heading?: 0 | 1 | 2 | 3          // 兼容缓存；读取时忽略（Markdown 为真源）
   kind?: LoreKindId | null         // 领域分类覆盖
   imageUi?: Record<string, { hidden?: boolean; width?: number | null }>  // 键 = 图片 raw 或 target
 }
 
-interface LoreTagMetaEntry { weight: EntryWeight; createdAt: number } // createdAt = 毫秒时间戳
+interface LoreTagMetaEntry { createdAt: number } // createdAt = 毫秒时间戳
 ```
 
 完整示例（含真实笔记场景）：
@@ -358,12 +356,10 @@ interface LoreTagMetaEntry { weight: EntryWeight; createdAt: number } // created
   "meta": {
     "nodes": {
       "设定/浮世地域集.md#lingneng": {
-        "tags": ["能力", "体系"],
-        "weight": "key"
+        "tags": ["能力", "体系"]
       },
       "设定/浮世地域集.md#rl-a1b2c3": {
         "tags": ["国家", "核心势力"],
-        "weight": "core",
         "heading": 0,
         "kind": "faction",
         "imageUi": {
@@ -372,7 +368,7 @@ interface LoreTagMetaEntry { weight: EntryWeight; createdAt: number } // created
       }
     },
     "tagMeta": {
-      "核心势力": { "weight": "key", "createdAt": 1760000000000 },
+      "核心势力": { "createdAt": 1760000000000 },
       "体系": 1760000000001
     },
     "docs": {
@@ -408,9 +404,8 @@ interface LoreTagMetaEntry { weight: EntryWeight; createdAt: number } // created
     "scope": "all",
     "navFold": [],
     "folded": { "设定/浮世地域集.md": ["b:lingneng", "w:3f9a2c1b"] },
-    "widths": { "nav": 220, "list": 300, "detail": 348 },
+    "widths": { "nav": 220, "detail": 348 },
     "navClosed": false,
-    "listClosed": false,
     "detailClosed": false,
     "treeDirection": "single",
     "treeEdgeStyle": "elbow",
@@ -428,8 +423,8 @@ interface LoreTagMetaEntry { weight: EntryWeight; createdAt: number } // created
 **版本与兼容规则**
 
 - `version` 缺失或 `null` → 视为 1；`version > 1` → 抛出 `LoreDataVersionError`，store 置 `status:'error'`、**只读不写**（避免覆盖新版本数据）。
-- `tagMeta` 值可为数字（旧格式 `createdAt`）；`normalizeMeta` 读取时升级为 `{ weight: 'standard', createdAt: n }`，保存时统一写对象。
-- `meta.nodes` 中无法解析的脏条目：丢弃并记录 warning；`tags` 经 `sanitizeNodeTags`；`weight` 非法 → `null`；`kind` 非 `KINDS` 键 → `null`。
+- `tagMeta` 值可为数字（旧格式 `createdAt`）；`normalizeMeta` 读取时升级为 `{ createdAt: n }`，保存时统一写对象。
+- `meta.nodes` 中无法解析的脏条目：丢弃并记录 warning；`tags` 经 `sanitizeNodeTags`；`kind` 非 `KINDS` 键 → `null`。
 - `relations` 中端点非法/缺少 `id` 的条目丢弃并 warning；保留的 `id` 冲突时重新生成。
 - `meta.docs`：只保留键为字符串、`titleMode ∈ {'lone-h1','none'}` 的条目；非法条目丢弃（下次加载会按 `'auto'` 首次探测并重新持久化）。`meta.docs` 缺失不影响旧数据读取。
 - `meta.orphans.docs` 可选：文件删除时把该文档的 `LoreDocMeta` 移入，格式同 `orphans.nodes`。
@@ -465,13 +460,14 @@ interface LoreTagMetaEntry { weight: EntryWeight; createdAt: number } // created
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `view` | `settings.defaultView`（`'write'`） | 三视图：`write` 节点大纲 / `detail` 阅读视图 / `map` 层级导图 |
+| `view` | `settings.defaultView`（`'write'`） | 三种视图支持 `write` 节点大纲、`map` 层级导图和 `orbit` 关系图谱。旧数据中的 `detail` 回退到默认视图 |
+| `orbitViews` | 可选 | 1.4.1 按设定集及分支记忆相对展开层数、相机和条目相对位移。固定琉璃八色，忽略旧配色索引，保留材质与外观。过滤无效姿态，随设定集重命名迁移、删除清理。见[图谱方案](relationship-graph-1.4.md) |
 | `activeDocPath` / `activeBlockId` / `activeWeakKey` | `null` | 恢复激活节点：`activeBlockId` 优先 → `activeWeakKey` → 文档首个根节点 |
 | `scope` | `'all'` | `'all'` 全部设定集 / `'set'` 当前设定集 |
 | `navFold` | `[]` | **导航树折叠项**：`docPath`（整篇收起）或 `${docPath}#${uiKey}`（收起某节点）；镜像为 `state.navFoldKeys`；由 `toggleNavDocFold/toggleNavNodeFold/.../collapseNavUnrelated` 读写，与 `folded` 独立 |
 | `folded` | `{}` | **大纲/导图折叠**：`docPath -> uiKey[]`（`b:<blockId>` / `w:<hash>`）；加载时解析为 `state.foldedByDoc` 与 `state.foldedUids`（活动文档）；由 `toggleFold/foldAll/foldToLevel/...`（均带 docPath）读写 |
-| `widths` | `{ nav: 220, list: 300, detail: 348 }` | 经 `clampWidth` 夹紧；范围见 `lore-layout.ts` |
-| `navClosed` / `listClosed` / `detailClosed` | `false` | 列收起为 40px 细轨（`RAIL_W`） |
+| `widths` | `{ nav: 220, detail: 348 }` | 经 `clampWidth` 夹紧；范围见 `lore-layout.ts`；旧数据中遗留的 `list` 字段读取时忽略 |
+| `navClosed` / `detailClosed` | `false` | 宽度算法保留 40px 预算，工作台收起目录后使用页头入口。读取时忽略旧的 `listClosed` |
 | `treeDirection` | `settings.defaultTreeDirection` | `'single' \| 'double'` |
 | `treeEdgeStyle` | `settings.defaultTreeEdgeStyle` | `'elbow' \| 'curve'` |
 | `query` | `''` | 目录 / 整库检索词（重开恢复） |
@@ -502,11 +498,11 @@ interface LoreHistorySnapshot {
 - **可撤销范围（group 均为 null，每步独立）**：
   - 结构编辑（add/split/move/indent/outdent/delete/merge/paste/duplicate/setHeading/标题模式转换等）；
   - 文本更新 `updateNodeMarkdown`（group=`text:${docPath}:${uid}`，默认 1.2s 合并；`options.group:null` 独立）；
-  - 元数据 `setNodeTags` / `setNodeWeight` / `setNodeKind` / `setNodeImageUi`；
+  - 元数据 `setNodeTags` / `setNodeKind` / `setNodeImageUi`；
   - 关系 `addRelation` / `removeRelation` / `updateRelation`（归属文档规则见 3.3「关系历史归属」）；
   - 链接插入 `insertLink` / `createLinkedNode`（记录在 `sourceDocPath` 文档历史）。
-- **`ensureBlockId` 与快照顺序（固定）**：先 `await ensureBlockId` 完成（含写回/落盘与 rawLines 追加），**然后**采集 `snapshotBefore`（此时已包含新生成的块 ID / dirty 状态）并 `checkpointLore`，**再**写入标签/权重/分类/关系。因此 `undo` 回退标签/关系时**不会删除块 ID**（与 7.6 P6「绝不删除块 ID」一致）；若节点原本已有块 ID 则直接采集快照后修改。
-- **不进入历史**：`createTag` / `setTagWeight`（全局标签池；文档 undo 不恢复 `tagMeta`，避免跨文档回滚他人的标签池修改）、`cleanupOrphanData`、`setNodeImageUi` 的缓存刷新（`refreshEmbeds` 只改 html）、UI/折叠/浮层状态。`meta.docs` 的首次 `titleMode` 探测亦不进历史。
+- **`ensureBlockId` 与快照顺序（固定）**：先 `await ensureBlockId` 完成（含写回/落盘与 rawLines 追加），**然后**采集 `snapshotBefore`（此时已包含新生成的块 ID / dirty 状态）并 `checkpointLore`，**再**写入标签/分类/关系。因此 `undo` 回退标签/关系时**不会删除块 ID**（与 7.6 P6「绝不删除块 ID」一致）；若节点原本已有块 ID 则直接采集快照后修改。
+- **不进入历史**：`createTag`（全局标签池；文档 undo 不恢复 `tagMeta`，避免跨文档回滚他人的标签池修改）、`cleanupOrphanData`、`setNodeImageUi` 的缓存刷新（`refreshEmbeds` 只改 html）、UI/折叠/浮层状态。`meta.docs` 的首次 `titleMode` 探测亦不进历史。
 - 恢复时：节点树替换、文档相关 `meta.nodes` 与涉及该文档端点的 `relations` 合并回 `meta`（先移除当前文档相关键，再写入快照值；**不触碰 `tagMeta` 与 `meta.docs`**）、`activeUid`/selection 恢复（uid 在快照中存在则用，否则回退解析）；所有恢复的节点 `source.dirty = true`（只保留 `source.rawLines` 已不可信；按当前树重写 Markdown），并触发写回。**恢复后块 ID/元数据/关系与删除前完全一致**。
 
 ---
@@ -630,7 +626,7 @@ export function validateLoreNodeContent(
 - 解析细节严格按 1.4.1–1.4.4（含 1.4.6 可表达树约束——解析产物本身必须满足 I1–I5 与 I6）；返回的 `nodes` 为 DFS 前序扁平数组，`parentId` 为父节点 uid，`sortOrder = 同级 index * 1000`，`depth` 根 0。
 - uid 分配：随 DFS 顺序；有 blockId（且文档内首次出现）→ `b:${blockId}`；否则 `n${seq}`（seq 从 1 递增，仅对无块 ID 节点递增）。
 - `stats`：`total, roots, maxDepth, bullets, empties, quotes, headings, images, texts, h1Count, lineCount`；`lineCount = lines.length`。
-- `options.meta` 提供时，按 `${docPath}#${blockId}` 水合 `tags` / `weight` / `kind`（`heading` 不水合；拷贝数组避免共享引用；重复降级节点 `blockId=null` 不水合）。
+- `options.meta` 提供时，按 `${docPath}#${blockId}` 水合 `tags` / `kind`（`heading` 不水合；拷贝数组避免共享引用；重复降级节点 `blockId=null` 不水合）。
 - `options.inlineOptions` 传给每次 `renderInlineMarkdown(markdown, options.inlineOptions)` 生成 `node.html`（store 传入 `resolveEmbed` / `wikilinkTitle`，使 `![[...]]` 带 `src`、双链显示别名标题）；不传时按默认（`![[...]]` 无 src）。
 - 裸文本行（`text`）也执行 `extractBlockId`（见 1.4.3），可按缩进入树、可带块 ID。
 - `parseLoreImport`：`format:'md'` **固定 `titleMode:'none'`**（保留全部 H1/H2 为 heading 节点，不吞标题行），再剥离块 ID、重排 uid；`format:'txt'` 每行生成 bullet（行首 `#{1,6}\s` 转 heading 前缀，见 1.4.5）；结果满足 I6。
@@ -747,29 +743,6 @@ export function resolveDocumentCreatePath(
 
 ### 2.3 算法线（owner: `algorithms`）
 
-#### `src/core/weights.ts`（移植 `lore-weights.js`，行为不变）
-
-```ts
-export const DEFAULT_ENTRY_WEIGHT: EntryWeight
-export const ENTRY_WEIGHT_ORDER: readonly EntryWeight[]
-export const ENTRY_WEIGHTS: readonly Readonly<EntryWeightMeta>[]
-export const ENTRY_WEIGHT_MAP: Readonly<Record<EntryWeight, EntryWeightMeta>>
-export function isValidEntryWeight(value: unknown): value is EntryWeight
-export function normalizeEntryWeight(value: unknown): EntryWeight
-export function entryWeightMeta(weight: unknown): EntryWeightMeta
-export function entryWeightRank(weight: unknown): number
-export function entryWeightScale(weight: unknown): number
-export function tagMetaCreatedAt(entry: LoreTagMetaEntry | number | null | undefined): number
-export function tagMetaWeight(entry: LoreTagMetaEntry | number | null | undefined): EntryWeight
-export function tagWeightOf(tagMeta: LoreTagMetaRaw | null | undefined, tagName: string): EntryWeight
-export function deriveWeightFromTags(tags: readonly string[] | null | undefined, tagMeta: LoreTagMetaRaw | null | undefined): EntryWeight
-export function resolveEntryWeight(entry: { weight?: unknown; tags?: readonly string[] | null } | null | undefined, tagMeta: LoreTagMetaRaw | null | undefined): EntryWeight
-```
-
-- 五档元数据、顺序、取值与桌面完全一致（`core/key/standard/accent/trivial`，label 核心/关键/标准/点缀/末节）。
-- `resolveEntryWeight`：`entry.weight` 是合法权重 → 用它；否则 `deriveWeightFromTags`（取非 standard 标签中优先级最高者，无则 standard）。
-- `tagMetaCreatedAt` / `tagMetaWeight` 兼容旧数字条目。
-
 #### `src/core/kinds.ts`（移植 `lore-kinds.js`）
 
 ```ts
@@ -788,6 +761,8 @@ export function setKindOf(node: LoreKindInput | null | undefined): LoreKindMeta
 ```ts
 export const TAG_PALETTE: readonly string[]   // ['#c0392b','#2980b9','#27ae60','#8e44ad','#d35400','#16a085','#b8860b']
 export function tagColor(name: string): string   // fnv1a32(name) % 7
+export function cleanTagInput(name: string): string
+export function collectTagPool(docs: readonly LoreDocument[], names: readonly string[]): { name: string; count: number }[]
 export function normalizeTagName(name: string): string
 export function sanitizeNodeTags(tags: readonly string[]): string[]
 ```
@@ -913,6 +888,7 @@ export function searchLoreDocuments(docs: readonly LoreDocument[], indexes: Read
 export function highlightSegments(text: string, tokens: readonly string[]): HighlightSegment[]
 ```
 
+- `#标签名` 只匹配同名标签，忽略大小写，保留名称内部空格。其余查询仍按空白分词。
 - `matchLoreNode` / `searchLoreNodes`：与桌面 `lore-search.js` 打分、排序、祖先保留完全一致；`hits[i].docPath = docPath ?? node.docPath ?? ''`。
 - `searchLoreDocuments`：对每篇文档调用 `searchLoreNodes`，合并 hits（`order` 全局递增），`hitIds[docPath]` / `keepIds[docPath]`；空查询返回 `{ query:'', tokens:[], hits:[], hitIds:{}, keepIds:{} }`。
 - `highlightSegments`：与桌面实现一致（合并重叠区间）。
@@ -1018,7 +994,6 @@ export function findDanglingRelations(relations: readonly LoreRelation[], exists
 ```ts
 export const LORE_PANE: {
   nav: { min: number; max: number; def: number }
-  list: { min: number; max: number; def: number }
   detail: { min: number; max: number; def: number }
 }
 export const RAIL_W: number      // 40
@@ -1028,17 +1003,15 @@ export function loreWidths(input: {
   view: LoreViewMode
   innerWidth: number
   navWidth?: number
-  listWidth?: number
   detailWidth?: number
   navClosed?: boolean
-  listClosed?: boolean
   detailClosed?: boolean
-}): { nav: number; list: number; detail: number; narrow: boolean }
+}): { nav: number; detail: number; narrow: boolean }
 export function resetWidth(size: LorePaneKey): number
 export function keyboardDelta(size: LorePaneKey, key: string, shift?: boolean): number
 ```
 
-- 常量与公式与桌面 `lore-layout.js` 一致（nav 180-360/220，list 240-420/300，detail 280-460/348；`innerWidth <= 1099` 返回 `{ nav: 40, list: 0, detail: 0, narrow: true }`）。
+- 常量与公式与桌面 `lore-layout.js` 一致（nav 180-360/220，detail 280-460/348；`innerWidth <= 1099` 返回 `{ nav: 40, detail: 0, narrow: true }`）；`write` 视图仅用 `nav`，`map` 视图额外使用右侧摘要列 `detail`。
 - `innerWidth` 传视图容器宽度（`LoreShell` 用 `ResizeObserver`，不用 `window.innerWidth`）。
 
 #### `src/core/templates.ts`
@@ -1075,7 +1048,7 @@ export function normalizePluginData(
 - `raw.settings` 存在时覆盖 `fallbackSettings`（store.state.settings 以规范化后的 data.settings 为准）。
 - `ui.widths` 用 `clampWidth` 夹紧；`view`/`scope`/`treeDirection`/`treeEdgeStyle`/`referenceTab` 非法回退默认；`historyBack/Forward` 截断到 50；`folded` 只保留「键为 docPath、值为字符串数组」的条目；`navFold` 只保留字符串数组（项须为 `docPath` 或 `${docPath}#b:...`/`${docPath}#w:...` 形态，非法项丢弃）；`positions`/`mapViews` 数值非法回退默认。
 - `normalizeMeta` 升级旧 `tagMeta` 数字为新对象；过滤非法关系并补齐缺失 `id`（用 `createRelationId`）；`docs` 只保留 `titleMode ∈ {'lone-h1','none'}` 的条目；`orphans.docs` 同规则；`createEmptyMeta()` 返回 `{ nodes: {}, tagMeta: {}, relations: [], docs: {}, orphans: { nodes: {}, relations: {}, docs: {} } }`。
-- `createDefaultUiState(settings)`：`view = settings.defaultView`、`treeDirection = settings.defaultTreeDirection`、`treeEdgeStyle = settings.defaultTreeEdgeStyle`、`widths = { nav: 220, list: 300, detail: 348 }`、`navFold = []`、`folded = {}`、其余空/默认（见 1.7）。
+- `createDefaultUiState(settings)`：`view = settings.defaultView`、`treeDirection = settings.defaultTreeDirection`、`treeEdgeStyle = settings.defaultTreeEdgeStyle`、`widths = { nav: 220, detail: 348 }`、`navFold = []`、`folded = {}`、其余空/默认（见 1.7）。
 
 #### `src/store/obsidian-vault-adapter.ts`
 
@@ -1223,11 +1196,11 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 |---|---|
 | 生命周期 | `load()`, `reload(options?)`, `save()`, `updateSettings(patch)`, `resolveConflict(choice)`, `dismissError()`, `dismissSaveError()`, `dispose()` |
 | 导航 | `selectDocument(docPath|null, options?)`（同步）, `selectNode(docPath, uid|null, options?)`（同步）, `openLocation(loc, options?)`（同步）, `goBack()`（同步）, `goForward()`（同步）, `setView(view)`, `setScope(scope)`, `setNavFocus(docPath, uid|null)`, `collapseNavUnrelated(docPath?)`, `setSearchQuery(q)`, `clearSearch()`, `openLink(raw, sourceDocPath, options?)`, `openNote(path, options?)`, `createDocument(title, options?)`, `setDocumentTitleMode(docPath, mode)` |
-| 查询 | `getNode(docPath, uid)`, `effectiveWeightOf(docPath, uid)`, `resolvePeek(target)`, `searchLinkTargets(query, options?)` |
+| 查询 | `getNode(docPath, uid)`, `resolvePeek(target)`, `searchLinkTargets(query, options?)` |
 | 大纲/导图折叠（按文档） | `toggleFold(docPath, uid)`, `setFold(docPath, uid, folded)`, `foldAll(docPath)`, `unfoldAll(docPath)`, `foldToLevel(docPath, level)` |
 | 导航树折叠（`ui.navFold`） | `toggleNavDocFold(docPath)`, `setNavDocFold(docPath, folded)`, `toggleNavNodeFold(docPath, uid)`, `setNavNodeFold(docPath, uid, folded)`, `clearNavFold(docPath?)` |
 | 结构编辑（显式 docPath） | `addNode(docPath, input)`, `addSibling(docPath, uid, placement, markdown?)`, `addChild(docPath, uid, markdown?)`, `addRoot(docPath, markdown?, options?)`, `splitNode(docPath, uid, beforeMarkdown, afterMarkdown)`, `updateNodeMarkdown(docPath, uid, markdown, options?)`, `setHeading(docPath, uid, heading)`（返回 boolean）, `indentNode(docPath, uid)`, `outdentNode(docPath, uid)`, `moveNode(docPath, src, target, mode, placement?)`, `moveNodeUp(docPath, uid)`, `moveNodeDown(docPath, uid)`, `deleteNode(docPath, uid)`, `mergeNodeWithPrevious(docPath, uid, mergedMarkdown?)`, `mergeNodes(docPath, src, target, mergedMarkdown)`, `copySubtree(docPath, uid)`, `cutSubtree(docPath, uid)`, `pasteClipboard(docPath, targetUid, position)`, `pastePlainText(docPath, targetUid, position, text)`, `duplicateNode(docPath, uid)` |
-| 元数据 | `ensureBlockId(docPath, uid)`, `setNodeTags(docPath, uid, tags)`, `setNodeWeight(docPath, uid, weight)`, `setNodeKind(docPath, uid, kind)`, `setNodeImageUi(docPath, uid, imageKey, ui)`, `createTag(name, weight?)`, `setTagWeight(name, weight)` |
+| 元数据 | `ensureBlockId(docPath, uid)`, `setNodeTags(docPath, uid, tags)`, `setNodeKind(docPath, uid, kind)`, `setNodeImageUi(docPath, uid, imageKey, ui)`, `createTag(name)` |
 | 关系 | `addRelation(input)`, `removeRelation(id)`, `updateRelation(id, patch)`, `cleanupOrphanData()` |
 | 链接 | `insertLink(input)`, `createLinkedNode(input)`, `refreshLinks()`, `resolveEmbed(target, docPath)`, `refreshEmbeds()` |
 | 导入/图片 | `importMarkdown(docPath, targetUid|null, text, options?)`, `importImage(docPath, uid, input)` |
@@ -1289,13 +1262,13 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 - `setDocumentTitleMode(docPath, mode)`（唯一允许翻转 `titleMode` 的入口）：
   - 文档不存在 → false；`doc` 的当前模式（`meta.docs[docPath]?.titleMode ?? 'none'`）等于 `mode` → true（无操作）。
   - `→ 'none'`（要求 `doc.titleLine` 非空）：以 `titleLine` 解析出 heading 节点（`rawLevel=1`、`heading=1`、`markdown` 为 H1 正文、`blockId` 若标题行有则复用）；把现有全部根节点改为该 heading 的子节点（`parentId = heading.uid`，重算 `depth`；标题不贡献缩进，原根非 heading 节点缩进不变，只有缩进变化的节点置 `dirty`）；`titleLine=null`、`title=basename`、`titleSource='filename'`；校验候选树（如根中存在 heading `rawLevel<=1` 会违反 I1 → false）。
-  - `→ 'lone-h1'`（要求 `doc.titleLine === null`）：取第一个根节点，要求 `blockType==='heading'`、`rawLevel===1`、`blockId===null`、无 meta 键、无关系端点指向它（否则 false）；用其原始行（`!dirty && rawLines[0]`）或 `'# ' + node.markdown` 作为新 `titleLine`；`title = node.text`、`titleSource='h1'`；其子节点上提为根并放回该节点原位置；移除该 heading 节点；校验候选树（如与后续根 heading 层级冲突 → false）。
+  - `→ 'lone-h1'`（要求 `doc.titleLine === null`）：取第一个根节点，要求 `blockType==='heading'`、`rawLevel===1`、`blockId===null`、正文非空、无批注、无 meta 键、无关系端点指向它（否则 false）；用其原始行（`!dirty && rawLines[0]`）或 `'# ' + node.markdown` 作为新 `titleLine`；`title = node.text`、`titleSource='h1'`；其子节点上提为根并放回该节点原位置；移除该 heading 节点；校验候选树（如与后续根 heading 层级冲突 → false）。
   - 成功后：`meta.docs[docPath].titleMode = mode`、更新 `doc.title/titleLine/titleSource`、替换节点、重建索引/搜索/backlinks、清空该文档历史、排队写回 Markdown 并保存 data.json；返回 true。任何校验失败不修改并返回 false。
 
 #### 结构编辑（显式 docPath + 可表达树校验）
 
 - **统一流程**：每个结构动作先复制候选节点数组（`clone` 节点对象）→ 按下方落点规则在候选上修改 → `validateLoreTreeInvariants(candidate)`。有违规 → **直接返回 null/false/[]，不改文档、不压历史**；无违规 → `checkpointLore(history, snapshotBefore, { group: null })` → 用候选替换 `doc.nodes` → 重建 `indexes[docPath]`（含 `activeIndex`）、重算 `searchResult`（有 query 时）、刷新 `backlinks` / `active*` 派生 → 排队写回（`vaultIO.scheduleWrite(docPath, serializeLoreDocument(nextDoc), baseHash)`；写回前再次断言不变式）。**结构动作不 await 写盘**；写失败/冲突通过 `saveError`/`conflict` 暴露。所有 `uid` 必须属于 `docPath`，否则返回失败。
-- 新节点 uid：store 维护每文档 `uidSeq`（起始为解析后最大 `n` 序号 + 1）；新 uid = `n${seq++}`，永不复用；`docPath` = 文档路径；`blockId=null`；`tags=[]`；`weight=null`；`kind=null`；`images=[]`；`heading`/`blockType` 按入参；`source={lineStart:-1,lineEnd:-1,rawLines:[],blankBefore:0,dirty:true}`；`depth` 由索引重算；`sortOrder` 重排为 `index*1000`。
+- 新节点 uid：store 维护每文档 `uidSeq`（起始为解析后最大 `n` 序号 + 1）；新 uid = `n${seq++}`，永不复用；`docPath` = 文档路径；`blockId=null`；`tags=[]`；`kind=null`；`images=[]`；`heading`/`blockType` 按入参；`source={lineStart:-1,lineEnd:-1,rawLines:[],blankBefore:0,dirty:true}`；`depth` 由索引重算；`sortOrder` 重排为 `index*1000`。
 - **落点规则（所有「新建/粘贴/导入」动作共用）**：
   - `parentUid: null` 或 `targetUid: null` → `resolveDocumentAppendParent(index)`：返回 `null` 时追加到根级末尾，返回 uid 时经 `resolveLastChildTarget` 追加为该 heading 末尾子树；**永不产生「根 heading 之后的根级非 heading 节点」**。
   - `parentUid` 非空 / `inside` / `last-child` → `p = resolveLastChildTarget(index, parentUid)` 后追加为 `p` 的最后一个子节点（`p` 为 `image` 时校验拒绝（叶子）；`p` 为 `text` 时允许，text 可带子节点且缩进按 `2×非heading祖先数` 输出）。
@@ -1307,21 +1280,22 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 - `addRoot(docPath, markdown?, { heading } = {})`：等价 `addNode(docPath, { parentUid: null, markdown, heading, blockType: 'bullet' })`（文档级追加位；含根 heading 的文档落到最后一个根 heading 的末尾子树）。
 - `splitNode(docPath, uid, beforeMarkdown, afterMarkdown)`：
   - `image` 节点 → 返回 null（图片原子不可拆分）。
-  - 原节点按 I6 归一：bullet/empty 按 `beforeMarkdown.trim()` 互转（空→`empty` 且 `heading` 归 0、`rawLevel=null`；非空→`bullet`）；`quote` 行 trim/去空行后须非空；`text`/`heading` trim 后须非空且 text 不得命中行首语法；归一失败 → 返回 null（不改）。
+  - 原节点按 I6 归一：bullet/empty 按 `beforeMarkdown.trim()` 互转（空→`empty` 且 `heading` 归 0、`rawLevel=null`；非空→`bullet`）；`quote` 行 trim/去空行，`text`/`heading` trim 后可以为空，text 不得命中行首语法；归一失败 → 返回 null（不改）。
   - 新节点按 I6 归一：bullet/empty 由 `afterMarkdown.trim()` 决定（空→`empty`，否则 `bullet`，`heading=0`）；`afterMarkdown` 若非空且匹配 `/^#{1,6}\s/`（会被重解析成 heading 前缀）→ 返回 null；无 blockId/meta/children，`source` 新建；`dirty=true`。
   - 插入位置：原节点是 `heading` → 新节点成为该 heading 的**首个子节点**；其他节点（含 `text`）→ 原节点的下一个同级兄弟（children 仍归原节点；`text` 若为根则新节点仍为根级）。
-  - 原节点保留 blockId/标签/权重/子节点；历史 group null；返回新 uid（候选树校验失败 null）。
+  - 原节点保留批注/blockId/标签/子节点；历史 group null；返回新 uid（候选树校验失败 null）。
 - `updateNodeMarkdown(docPath, uid, markdown, options?)`：**返回 boolean**（成功/无变化 true；内容不合法 false 且不改任何状态）。流程：
   1. 按 1.4.6 I6 归一/校验（`validateLoreNodeContent` 同规则）：
      - 所有节点：若 `extractBlockId(markdown).blockId !== null`（末尾 ` ^id` 会被解析器当作块 ID 抽走）→ false；
      - `bullet`/`empty`：`m = markdown.trim()`；`m === ''` → `blockType='empty'`、`heading=0`、`rawLevel=null`；否则 `blockType='bullet'`；若 `heading===0` 且 `/^#{1,6}\s/.test(m)` → false；
-     - `quote`：`m = markdown.split('\n').map(l => l.trim()).filter(Boolean).join('\n')`；`m === ''` → false；否则 `blockType` 仍为 quote、`markdown=m`；
-     - `text`：`m = markdown.trim()`；`m === ''` 或匹配 `/^#{1,6}\s/`、`/^[-*+](?:[ \t]|$)/`、`/^>/`、整行图片语法 → false；否则 `markdown=m`；
-     - `heading`：`m = markdown.trim()`；`m === ''` → false；否则 `markdown=m`（`rawLevel/heading` 不变）；
+     - `quote`：`m = markdown.split('\n').map(l => l.trim()).filter(Boolean).join('\n')`；`blockType` 仍为 quote、`markdown=m`；
+     - `text`：`m = markdown.trim()`；匹配 `/^#{1,6}\s/`、`/^[-*+](?:[ \t]|$)/`、`/^>/`、整行图片语法 → false；否则 `markdown=m`；
+     - `heading`：`m = markdown.trim()`；`markdown=m`（`rawLevel/heading` 不变）；
      - `image`：`m = markdown.trim()`；必须 `parseInlineImage(m)?.raw === m` → 否则 false；`images = extractImageRefs(m)`。
   2. 归一后 `m === node.markdown && blockType/heading 未变` → 返回 true（不 checkpoint、不写回）。
   3. `checkpointLore(..., { group: options?.group === null ? null : (options?.group ?? 'text:' + docPath + ':' + uid) })`；更新 `blockType`/`heading`（必要时）/`markdown`/`text`/`html`（`renderInlineMarkdown(m, inlineOptions)`）/`images`、`dirty=true`；**若从 empty 变 bullet 或反之，同步 blockType 与 heading**；不改变 blockId/父子关系；重算搜索/backlinks 并排队写回；返回 true。
-- `setHeading(docPath, uid, heading)`：返回 boolean，失败不改。`empty` 节点保持 `empty`（heading 0，返回 false 除非 heading===0）；`bullet`：设为 0-3；若设为 `0` 且 `markdown` 匹配 `/^#{1,6}\s/` → 返回 false（会撞标题前缀）；写 `heading`、`dirty=true`（group null）；`heading`：`newRawLevel = Math.max(1, Math.min(6, heading || 1))`，在候选上改 `rawLevel/heading`（并确认 `heading-content` 非空）后校验 I1/I2/I3（父 heading 层级 < 新层级、子 heading 层级 > 新层级、前后 heading 兄弟层级不增），通过才提交；其他 `blockType` 返回 false。
+- `updateNodeAnnotation(docPath, uid, annotation)` 更新纯文本批注。批注保存在正文末尾、块 ID 之前的 `<br><small data-rl-note>…</small>` 中。转义 `&`、`<`、`>` 后用 `<br>` 表示批注内换行。普通软换行仍留在正文。空批注移除后缀。搜索包含批注，拆分保留在原节点，合并时双方批注按顺序换行拼接。
+- `setHeading(docPath, uid, heading)`：返回 boolean，失败不改。`empty` 节点保持 `empty`（heading 0，返回 false 除非 heading===0）；`bullet`：设为 0-3；若设为 `0` 且 `markdown` 匹配 `/^#{1,6}\s/` → 返回 false（会撞标题前缀）；写 `heading`、`dirty=true`（group null）；`heading`：`newRawLevel = Math.max(1, Math.min(6, heading || 1))`，在候选上改 `rawLevel/heading`后校验 I1/I2/I3（父 heading 层级 < 新层级、子 heading 层级 > 新层级、前后 heading 兄弟层级不增），通过才提交；其他 `blockType` 返回 false。
 - `indentNode(docPath, uid)`：前置拒绝：节点是 `heading`（不能成为非标题子节点）；无前一兄弟 `prev`；`prev.blockType === 'image'`（叶子）。候选：`planIndentMove`（allowRoot:true）→ `applyLoreMovePlan` → 校验 → 提交；成功后展开新祖先（从 `ui.folded[docPath]` 移除被移动节点所有祖先的 UI 键）并 `revealTick++`。
 - `outdentNode(docPath, uid)`：前置拒绝：节点是 `heading`；无父节点；**父节点是 `heading`**（非标题节点不能成为 heading 的兄弟，否则违反 I2）。候选：`planOutdentMove`（allowRoot:true）→ 应用 → 校验 → 提交；成功同样展开祖先并 `revealTick++`。
 - `moveNode(docPath, sourceUid, targetUid, mode, placement?)`：
@@ -1332,8 +1306,8 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 - `moveNodeUp(docPath, uid)` / `moveNodeDown(docPath, uid)`：取前一/后一兄弟，用 `planMoveUp/Down`（allowRoot:true）→ 应用 → 校验 → 提交（失败 false）。交换根 heading 与非 heading 兄弟、破坏标题层级的交换会被校验拒绝。
 - `deleteNode(docPath, uid)`：收集 `subtreeNodes`（含自身）→ 从候选移除；级联移除 `meta.nodes` 键与关系（`removeRelationsForNodes`）；清理 `ui.folded[docPath]` 中相关 UI 键；若 `activeUid` 在子树内 → 移到被删节点之前的兄弟或父节点或 null；校验（合法树删除子树恒满足 I1–I5）→ 提交；返回 true（uid 不存在 → false）。
 - `mergeNodes(docPath, sourceUid, targetUid, mergedMarkdown)`：要求 `target` 是 `source` 的**紧邻前一兄弟**（同 parent）；**source 或 target 为 `heading` 或 `image` 时返回 false**（heading 合并破坏标题不变式；image 是原子行）。否则：
-  1. 对 `mergedMarkdown` 按 `updateNodeMarkdown` 的 I6 规则归一 target（bullet/empty 按 trim 互转；empty 目标合并进文字 → 变 `bullet`；quote 行 trim/去空行；text/heading 须非空且 text 不命中行首语法；非法 → 返回 false，不改）；`target.blockType/heading/markdown` 按归一结果更新（转 empty 时 heading=0，转 bullet 时 heading 取原 target.heading 或 0）；`dirty=true`、重算 html/text/images。
-  2. checkpoint（group null）→ 按 7.7 合并元数据/块 ID/关系 → `source` 的子节点**上提为 target 的同级、紧随 target 之后**（保持原顺序，`parentId=target.parentId`；缩进变化 → `dirty=true`）→ 移除 `source` → 校验 → 提交。
+  1. 对 `mergedMarkdown` 按 `updateNodeMarkdown` 的 I6 规则归一 target（bullet/empty 按 trim 互转；empty 目标合并进文字 → 变 `bullet`；quote 行 trim/去空行；text 不命中行首语法；非法 → 返回 false，不改）；`target.blockType/heading/markdown` 按归一结果更新（转 empty 时 heading=0，转 bullet 时 heading 取原 target.heading 或 0）；`dirty=true`、重算 html/text/images。
+  2. checkpoint（group null）→ 按 7.7 合并元数据/块 ID/关系 → `source` 的子节点按原顺序追加到 target 的直接子节点末尾，保持深度→ 移除 `source` → 校验 → 提交。
   3. 清理 `ui.folded[docPath]` 中 source 键；若 `activeUid===source.uid` → 改为 `target.uid`；返回 true。
 - `mergeNodeWithPrevious(docPath, uid, mergedMarkdown?)`：若节点为 `image` 或前一兄弟为 `heading`/`image` → 处理：节点为 `image` → false；前一兄弟为 `heading` 时不可合并（`outdentNode` 也会拒绝）→ false；否则取前一兄弟 `prev`：有 → `mergedMarkdown ?? prev.markdown + node.markdown` 并调用 `mergeNodes(docPath, uid, prev.uid, merged)`；无 prev 但有 parent → `outdentNode(docPath, uid)`；否则 false。
 - `copySubtree(docPath, uid)`：`state.clipboard = { mode:'copy', markdown: serializeNodeSubtreeMarkdown(index, uid, { stripBlockIds:true }).markdown, at: now }`；不修改文档、不压历史。
@@ -1364,18 +1338,16 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
   3. 设 `node.blockId=id`；重建索引以支持 `resolveNodeByBlock`。
   4. **等待该文档当前内容落盘**（`await vaultIO.flush(docPath)`，序列化最新文档）；若写失败/冲突 → 回滚 `blockId` 与 `rawLines` 修改，返回 null。
   5. 返回 id。
-- **元数据动作的统一流程（含历史顺序）**：每个动作（`setNodeTags` / `setNodeWeight` / `setNodeKind` / `setNodeImageUi`）：
+- **元数据动作的统一流程（含历史顺序）**：每个动作（`setNodeTags` / `setNodeKind` / `setNodeImageUi`）：
   1. 若需要块 ID（见 7.6 触发条件）→ 先 `await ensureBlockId`（失败返回 false）；此时节点已带 `blockId`（以及可能的 rawLines 追加/`dirty`），**未修改 meta**。
   2. 采集 `snapshotBefore = captureHistorySnapshot(docPath)`（包含刚生成的块 ID）→ `checkpointLore(history, snapshotBefore, { group: null })`。
   3. 修改 `meta.nodes[key]`（必要时创建/删除空 meta 条目，但**保留块 ID**）；写 `meta.docs[..].heading` 兼容缓存如实现。
-  4. 保存 data.json（await）；刷新 `activeRelations`/`effectiveWeight` 等派生；返回 true。
-  - `setNodeTags`：`sanitizeNodeTags(tags)`；空数组 → 只写/清除 `tags` 字段（不删除块 ID）；`tagMeta` 不自动创建。
-  - `setNodeWeight`：`null` → 清除显式（`weight: null`/删字段）；否则校验合法后写入。
+  4. 保存 data.json（await）；刷新 `activeRelations` 等派生；返回 true。
+  - `setNodeTags`：`sanitizeNodeTags(tags)`；空数组 → 只写/清除 `tags` 字段（不删除块 ID）；成功绑定时记录全局标签并刷新检索，解绑时保留可复用标签。
   - `setNodeKind`：`null` → 清除；否则必须为 `KINDS` 键（含 `entry`）。
   - `setNodeImageUi`：`imageKey` = 图片 `raw` 或 `target`；`ui=null` 删除该键；否则合并 `{ hidden?, width? }`（width 取整、>0）；只写 `meta.nodes[key].imageUi`，**不改 Markdown**。
-  - **undo 效果**：回退到「有块 ID、无本次标签/权重/分类/图片 UI」的状态；块 ID 不会被删除（1.8）。
-- `createTag(name, weight?)`：`normalizeTagName`；空 → false；已存在 → 若传了合法 weight 则更新，返回 false；否则写入 `tagMeta[name] = { weight: weight ?? 'standard', createdAt: now() }`，保存，返回 true。**不压历史**（全局标签池，不可 undo）。
-- `setTagWeight(name, weight)`：规范化名称；合法权重；存在则更新，不存在则创建；保存。**不压历史**。
+  - **undo 效果**：回退到「有块 ID、无本次标签/分类/图片 UI」的状态；块 ID 不会被删除（1.8）。
+- `createTag(name)` 规范化名称，空值或同名返回 false。新名称仅保存创建时间，不进入文档历史。旧数据中的条目和标签权重不参与计算或保存。
 
 #### 关系
 
@@ -1441,7 +1413,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 
 | 浮层 | 状态字段 | 打开动作 | 关闭动作 | 拖动/关闭约定 | 读取组件 |
 |---|---|---|---|---|---|
-| 标签面板 | `overlays.tagPanel: { target: {docPath,uid}, x, y } \| null` | `openTagPanel(target,x,y)`（x,y 取触发元素 client 坐标，通常加偏移 8px） | `closeTagPanel()` | 可拖动（`moveOverlay('tagPanel',x,y)`）；Esc/外部点击关闭 | `TagPanel.vue` 读 `target` + `state.activeNode`/`getNode`、`meta.tagMeta`、`effectiveWeightOf` |
+| 标签面板 | `overlays.tagPanel: { target: {docPath,uid}, x, y } \| null` | `openTagPanel(target,x,y)`（x,y 取触发元素 client 坐标，通常加偏移 8px） | `closeTagPanel()` | 可拖动（`moveOverlay('tagPanel',x,y)`）；Esc/外部点击关闭 | `TagPanel.vue` 读 `target` + `state.activeNode`/`getNode`、`meta.tagMeta` |
 | 关系面板 | `overlays.relationPanel: { target:{docPath,uid}, x, y, focusRelationId? } \| null` | `openRelationPanel(target,x,y,focusId?)` | `closeRelationPanel()` | 可拖动（`moveOverlay('relationPanel',...)`）；Esc/外部点击关闭 | `RelationPanel.vue` 读 `target` 节点的 `activeRelations`（若 target 不是 active 节点则用 `relationsOf` + lookup 计算，或先 `selectNode`）、`searchLinkTargets` |
 | 链接选择器 | `overlays.linkPicker: { docPath, nodeUid, x, y, query, replaceRange? } \| null` | `openLinkPicker({docPath,nodeUid,x,y,replaceRange,query?})`；`[[` 触发时 `replaceRange` 从 `[[` 起到光标（`{start, end}` 针对源节点 markdown） | `closeLinkPicker()` | 不拖动；输入变化调 `setLinkPickerQuery(q)`；Esc/外部点击/选中后关闭；↑↓/Enter 由组件处理 | `LinkPicker.vue` 读 `linkPicker`、`searchQuery` 相应状态；候选通过 `store.searchLinkTargets(query)` 异步获取（防抖 ~80ms）；选中调 `insertLink` 或 `createLinkedNode` |
 | 右键菜单 | `overlays.contextMenu: { x, y, target:{anchor,docPath,nodeUid,selectedUids} } \| null` | `openContextMenu({x,y,target})`（`contextmenu` 事件 `preventDefault` 后） | `closeContextMenu()` | 不拖动；点击外部/Esc/执行菜单项后关闭 | `ContextMenu.vue` 按 `target.anchor`/`target.docPath`/`target.nodeUid` 渲染菜单项并调用 store 动作（**结构/折叠/标签/关系动作的 docPath 一律取 `target.docPath`**，不要假设是活动文档——目录树右键可作用于非活动文档） |
@@ -1450,10 +1422,10 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 **浮层组件通用约定**
 
 - 统一用 `FloatingLayer` 包裹（渲染到 `body` 的 `.rl-root.rl-portal`），默认 `position: fixed`；`z-index` 令牌：`--rl-z-menu: 1000`、`--rl-z-panel: 1010`、`--rl-z-picker: 1020`、`--rl-z-peek: 990`。
-- `TagPanel`：标签池 = `Object.keys(meta.tagMeta)` ∪ 所有节点已用标签（去重）；点击标签切换绑定 → `setNodeTags`（沿用桌面「点击应用/取消」）；权重分段选择器：点击档位 → `setNodeWeight`，点回由标签派生的档位 → 传 `null` 清除显式；「创建标签并指定权重」→ `createTag`；修改标签权重 → `setTagWeight`；Esc/点外关闭由组件调用 `closeTagPanel`。
-- `RelationPanel`：来源固定为 `target`；目标搜索框用 `searchLinkTargets`（防抖 80ms，显示 `title` + `subtitle` + 类型图标）；预设 chips 用 `REL_PRESETS`；正/反名与描述输入；提交 → `addRelation({ from:{kind:'node',docPath:target.docPath,uid:target.uid}, to: 解析后的端点, label, reverseLabel, description })`；已有关系行用 `RelationRows`（`removable`）→ `removeRelation`；重复/自连由 store 返回 null，组件用 `Notice`/内联提示。
+- `TagPanel` 合并全局标签与节点已用标签，按使用次数排序。输入名称后 Enter 绑定，↑ / ↓ 切换选项，Esc 清空搜索或关闭。点击已添加的标签从当前节点移除。
+- `RelationPanel`：来源固定为 `target`；目标搜索框用 `searchLinkTargets`（防抖 80ms，分行显示标题、路径与类型，按内容撑高，↑/↓ 导航、Enter 确认、Esc 收起）；`REL_PRESETS` 五列等宽，选择后填入正反向名称；底部固定方向提示及添加按钮，正文区域独立滚动；提交 → `addRelation({ from:{kind:'node',docPath:target.docPath,uid:target.uid}, to: 解析后的端点, label, reverseLabel, description })`；已有关系行用 `RelationRows`（`removable`）→ `removeRelation`；重复/自连由 store 返回 null，组件用 `Notice`/内联提示。
 - `LinkPicker`：候选列表来自 `store.searchLinkTargets(query)`；键盘 `↑/↓/Enter/Esc/Tab`；选中：`node`/`set`/`note` → `store.insertLink({ sourceDocPath: picker.docPath, sourceUid: picker.nodeUid, target, replaceRange: picker.replaceRange })`，然后 `closeLinkPicker()`；若查询非空且无精确命中，列表末尾提供「新建设定节点：`query`」→ `store.createLinkedNode({ sourceDocPath: picker.docPath, sourceUid: picker.nodeUid, newText: query, replaceRange: picker.replaceRange, alias: query })`；失败提示。`[[` 检测与 `replaceRange` 计算由编辑器组件负责（见 5.3）。
-- `ContextMenu`：至少覆盖桌面菜单项分组（格式/颜色/清除格式；降级/升级/上移/下移；复制/剪切/粘贴子树；粘贴为同级/子节点；粘贴纯文本；插入/移除关系链接；设置标签；设置关系；打开阅读视图；新建同级/子节点；折叠/展开；删除；撤销/重做）。所有动作的 `docPath` 取自 `target.docPath`（目录树可右键非活动文档节点）；`target.nodeUid === null` 时为文档级菜单（如新建根节点/重命名?）。是否禁用按目标节点类型与剪贴板/历史状态判断（如 heading 的降级/升级禁用；image 不可作为父节点）。格式项调 store 写入 Markdown（如加粗包裹选区需编辑器配合：通过 `updateNodeMarkdown(docPath, uid, md)` 或 `applyInlineFormat` 后提交）；不应直接改 DOM 不落库。
+- `ContextMenu`：至少覆盖桌面菜单项分组（格式/颜色/清除格式；降级/升级/上移/下移；复制/剪切/粘贴子树；粘贴为同级/子节点；粘贴纯文本；插入/移除关系链接；设置标签；设置关系；新建同级/子节点；折叠/展开；删除；撤销/重做）。所有动作的 `docPath` 取自 `target.docPath`（目录树可右键非活动文档节点）；`target.nodeUid === null` 时为文档级菜单（如新建根节点/重命名?）。是否禁用按目标节点类型与剪贴板/历史状态判断（如 heading 的降级/升级禁用；image 不可作为父节点）。格式项调 store 写入 Markdown（如加粗包裹选区需编辑器配合：通过 `updateNodeMarkdown(docPath, uid, md)` 或 `applyInlineFormat` 后提交）；不应直接改 DOM 不落库。
 - `PeekPanel`：普通笔记展示 `bodyLines`；设定节点展示标题/正文前 3 段/子节点（最多 8）/反向链接与关系数；「进入目标」：`node` → `store.openLocation({ view:'write', docPath, blockId, weakKey:null, uid })` 并 `store.closePeek()`；`local-node` → `store.selectNode(docPath, uid, { reveal:true })`（同步）+ `closePeek`；`set` → `store.selectDocument(docPath)` + `closePeek`；`note` → **`await store.openNote(path)`** 并 `closePeek`（按 PeekTarget 的完整 `path` 打开，不构造 `[[basename]]` 链接，避免同名笔记歧义；view 仍不直接持有 adapter）。
 
 ### 3.5 组件如何读取 store（统一约定）
@@ -1476,7 +1448,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 - **图片/嵌入渲染**：`node.html` 由 store 用带 `resolveEmbed` 的 `inlineOptions` 生成，`![[file.png]]` 的 `<img>` 已带可用 `src`；组件直接 `v-html="node.html"`（已清洗）即可，不需要 adapter。富文本 `contenteditable` 需要重建原子图片 HTML 时，调用 `store.resolveEmbed(target, docPath)`（同步）获取 `src`；返回 null 时渲染占位元素（`data-target` 保留），不得直接拼本地路径。
 - **外链点击**：`node.html` 中的 `a.rl-external-link` 带 `target="_blank" rel="noopener noreferrer"`，但 Obsidian Electron 中仍须由视图统一 `preventDefault` 后走 `common/external-url.ts::openExternalUrl`（`window.open`）；`span.rl-link.is-unsupported`（含 `http://file/...`）**没有 `href`**，只提示「不支持该链接协议」。所有 `v-html` 容器必须绑定 `common/link-click.ts::handleLoreHtmlClick`（见 5.1/5.2）。
 - **导航动作是同步的**：`selectDocument / selectNode / openLocation / goBack / goForward` 不需要 `await`；`selectNode(docPath, uid)` 可直接跨文档（内部同步切文档后选中）。文件读写类（`createDocument / openNote / openLink / importImage / undo / redo / reload / save`）才是 async。
-- 响应式约定：`state` 为 `reactive`；高频派生（搜索、折叠、有效权重）在组件 `computed` 中用 core 纯函数计算；不要在渲染函数里做 O(n²) 全量扫描（1000+ 节点用 `indexes`/`byId`）。
+- 响应式约定：`state` 为 `reactive`；高频派生（搜索、折叠、标签筛选）在组件 `computed` 中用 core 纯函数计算；不要在渲染函数里做 O(n²) 全量扫描（1000+ 节点用 `indexes`/`byId`）。
 - 异步动作：`void store.setNodeTags(...)`；失败通过返回值或 `store.state.saveError`/`Notice` 提示；不要吞掉未处理 rejection（store 动作内部捕获并转为状态/返回值，不抛出）。
 - 初始加载：`LoreView` 打开时 store 可能仍在 `loading`；`LoreShell` 按 `state.status` 渲染加载/错误/就绪（`error` 展示重试 `store.reload()`）。
 
@@ -1496,11 +1468,11 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 | `src/main.ts` | architect（骨架）→ view/integration（接入 store 后） | 阶段 0 骨架已交付；view 接入 store 时更新命令/注入/onunload，不得改动 manifest/构建配置 |
 | `src/view/LoreView.ts` `src/view/LoreShell.vue` `src/view/SettingsTab.ts` `src/styles/main.css` | architect（骨架）→ view | 阶段 0 占位已交付；view 在保留公开约定前提下替换/扩展 |
 | `src/core/block-id.ts` `inline-markdown.ts` `inline-dom.ts` `markdown-parse.ts` `markdown-serialize.ts` `wikilinks.ts` `encoding.ts` `media.ts` `doc-path.ts` | markdown | 按 2.2 实现；`doc-path.ts` 负责 `sanitizeDocumentTitle` / `normalizeRelativeFolder` / `resolveDocumentCreatePath` |
-| `src/core/tree.ts` `move.ts` `history.ts` `weights.ts` `kinds.ts` `tags.ts` `relations.ts` `search.ts` `layout.ts` `nav-tree.ts` `lore-layout.ts` `templates.ts` | algorithms | 按 2.3 实现 |
+| `src/core/tree.ts` `move.ts` `history.ts` `kinds.ts` `tags.ts` `relations.ts` `search.ts` `layout.ts` `nav-tree.ts` `lore-layout.ts` `templates.ts` | algorithms | 按 2.3 实现 |
 | `src/store/data-normalize.ts` `obsidian-vault-adapter.ts` `vault-io.ts` `lore-store.ts` | store | 按 2.4 / ③ / ⑦ 实现；`createLoreStore` 是唯一工厂 |
-| `src/view/lore-context.ts` `src/view/components/*` `src/view/nav/*` `src/view/write/*` `src/view/detail/*` `src/view/map/*` `src/view/panes/*` `src/view/overlays/*` `src/view/common/*` `src/view/composables/*` `src/view/editor/*` | view | 按 ⑤ / ⑥ 实现 |
+| `src/view/lore-context.ts` `src/view/components/*` `src/view/nav/*` `src/view/write/*` `src/view/map/*` `src/view/panes/*` `src/view/overlays/*` `src/view/common/*` `src/view/composables/*` `src/view/editor/*` | view | 按 ⑤ / ⑥ 实现 |
 | `tests/markdown.test.ts` `tests/block-id.test.ts` `tests/inline-markdown.test.ts` `tests/wikilinks.test.ts` `tests/encoding.test.ts` `tests/helpers/real-notes.ts` `tests/fixtures/*` | markdown | 合成 fixture 入库；真实笔记经 `LORE_TEST_NOTES_DIR` 只读加载 |
-| `tests/tree.test.ts` `tests/move.test.ts` `tests/history.test.ts` `tests/weights.test.ts` `tests/kinds.test.ts` `tests/tags.test.ts` `tests/relations.test.ts` `tests/search.test.ts` `tests/layout.test.ts` `tests/nav-tree.test.ts` `tests/lore-layout.test.ts` | algorithms | 纯逻辑单测（node 环境） |
+| `tests/tree.test.ts` `tests/move.test.ts` `tests/history.test.ts` `tests/kinds.test.ts` `tests/tags.test.ts` `tests/relations.test.ts` `tests/search.test.ts` `tests/layout.test.ts` `tests/nav-tree.test.ts` `tests/lore-layout.test.ts` | algorithms | 纯逻辑单测（node 环境） |
 | `tests/data-normalize.test.ts` `tests/vault-io.test.ts` `tests/store.test.ts` `tests/helpers/memory-vault.ts` | store | `MemoryVaultAdapter` 实现 `VaultAdapter`；覆盖冲突/重命名/删除/撤销/元数据/关系/复制剪切粘贴/图片 |
 | `scripts/install-to-vault.mjs` `README.md`（使用/安装说明） | release | 按 environment.md 第 9 节；显式 `--vault`、`--dry-run`、备份、只复制 3 文件、不碰 `data.json`、不杀 Obsidian |
 
@@ -1521,9 +1493,8 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 | 文件（`src/view/` 下） | 类型 | Props | Emits | Store 读取 / 职责 |
 |---|---|---|---|---|
 | `LoreView.ts` | ItemView | — | — | 创建 Vue 应用、`provideLoreStore`、挂载 `LoreShell`、卸载清理（见 3.5） |
-| `LoreShell.vue` | 容器（零 props） | — | — | 读 `state.status/view/ui/widths`；`ResizeObserver` 容器宽度 → `loreWidths` 计算三栏；渲染 HeaderBar / PaneDivider / NavPane / SiblingList / WriteView / DetailView / MapView / ReferencesPane / 浮层 / PeekPanel；全局 `Esc`、`Alt+←/→`（非编辑焦点时）→ `closeAllOverlays`/`goBack`/`goForward` |
+| `LoreShell.vue` | 容器（零 props） | — | — | 读 `state.status/view/ui/widths`；`ResizeObserver` 容器宽度 → `loreWidths` 计算列宽；渲染 HeaderBar / PaneDivider / NavPane / WriteView / MapView / ReferencesPane / 浮层 / PeekPanel；当前工作台内 `Esc`、`Alt+←/→`（非编辑焦点时）→ `closeAllOverlays`/`goBack`/`goForward` |
 | `components/OIcon.vue` | 纯展示 | `{ name: string; size?: number }` | — | 无 store；移植桌面 `OIcon.vue` 图标字典（确保 `map-pin/tag/landmark/megaphone/link/anchor/history/moon/gear/user/sparkle/books/diamond/flag/container/file-text/book-open/chevron-*` 等存在） |
-| `components/WeightIcon.vue` | 纯展示 | `{ weight: EntryWeight; size?: number }` | — | 无 store；移植 `LoreWeightIcon.vue` 五档 SVG；CSS 变量 `--lw-*` 见 ⑥ |
 | `components/FloatingLayer.vue` | 纯展示+交互 | `{ x: number; y: number; width?: number; height?: number; minWidth?: number; draggable?: boolean; closeOnOutside?: boolean; closeOnEsc?: boolean; layerKey?: string; zIndex?: number }` | `move(x: number, y: number)`；`close(reason: 'outside' \| 'esc' \| 'button')` | 无 store；`Teleport to="body"` 到 `.rl-root.rl-portal`；视口夹紧；拖动时 emit move；点外/Esc emit close；默认 slot |
 | `components/PaneDivider.vue` | 容器 | `{ pane: LorePaneKey }` | — | 读 `state.ui.widths/closed`；拖动 → `setPaneWidth`；双击/`Home` → `resetPaneWidth`；键盘 `←/→`（±10，`Shift` ±40）用 `keyboardDelta`；点击细轨 → `setPaneClosed` |
 | `components/RelationRows.vue` | 纯展示 | `{ items: LoreRelationView[]; compact?: boolean; removable?: boolean; clickable?: boolean }` | `pick(view: LoreRelationView)`；`remove(id: string)`；`hover(view: LoreRelationView \| null)` | 无 store；移植 `LoreRelRows.vue`（`kindShort` 扩展 `node/set/note`） |
@@ -1531,22 +1502,20 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 | `nav/NavNode.vue` | 递归子组件 | `{ docPath: string; uid: LoreNodeUid; depth: number; pathIndex: number[] }` | `pick(docPath: string, uid: string)` | 读 `state.indexes[docPath]` 的节点、`state.navFoldKeys`（整篇折叠：`navFoldKeys.has(docPath)`；节点折叠：`navFoldKeys.has(`${docPath}#${nodeUiKey(node, pathIndex)}`)`）、搜索高亮、`kindOf`、`tagColor`；缩进 `loreNavIndentPx`/引导线 `loreNavGuideX`；折叠按钮 → `toggleNavNodeFold(docPath, uid)`（整篇收起按钮 → `toggleNavDocFold(docPath)`）；点击 → emit pick（父级 `selectNode(docPath, uid)`）；拖拽 `dataTransfer` → `moveNode(docPath, ...)`（allowRoot:true，候选非法则回滚 UI）；右键菜单 `openContextMenu`（target 带 `docPath`/`nodeUid`） |
 | `write/WriteView.vue` | 容器 | — | — | 读 `state.activeDocPath/activeDoc/activeIndex/foldedUids/searchResult/revealTick`；用 `flattenVisibleRows`（搜索时用 `searchResult.keepIds` 过滤保留命中+祖先并自动展开命中路径）；渲染 `WriteToolbar` + `WriteRow[]`（传 `docPath = activeDocPath`）；可选虚拟窗口 `useRowWindow`（>80 行启用）；`watch(revealTick)` 滚动到 `activeUid` 并闪烁 |
 | `write/WriteToolbar.vue` | 容器 | — | — | 读 `state.activeDocPath/canUndo/canRedo/activeNode`；按钮调用 `undo(activeDocPath)/redo(activeDocPath)`、格式/颜色（通过 `useInlineEditor` 或当前编辑事件）、`importMarkdown(activeDocPath, …)`（隐藏 file input + `decodeText`）、`importImage(activeDocPath, …)`（图片 input）、`addSibling(activeDocPath, …)/addChild(activeDocPath, …)`、`foldAll(activeDocPath)/unfoldAll(activeDocPath)/foldToLevel(activeDocPath, …)`、`setHeading(activeDocPath, …)`、`openLinkPicker`；显示条目计数 |
-| `write/WriteRow.vue` | 子组件 | `{ docPath: string; node: LoreNode; depth: number; hasChildren: boolean; rowIndex: number }` | — | 直接调用 store 动作（`updateNodeMarkdown(docPath, …)`、`toggleFold(docPath, uid)`、`addChild/addSibling/splitNode/mergeNodeWithPrevious/deleteNode/moveNode*/setHeading` 均带 `docPath`、`openTagPanel/openRelationPanel`）；`contenteditable` 编辑 + IME 保护；折叠箭头/圆点/引导线/权重与标签 chip/关系 chip/图片（`node.html` 已含解析后的 `src`）；行尾操作；右键 `openContextMenu`（target 带 `docPath`） |
-| `detail/SiblingList.vue` | 容器 | — | — | 读 `state.activeDocPath/activePath`（父节点）、`loreChildren`、标签筛选（本地 ref）；渲染父名/同级数/标签下拉/条目卡（`kindOf`、`effectiveWeightOf`、叶子摘要 `descOf` 前两层、标签、关系数）；新建 → `addChild(activeDocPath, …)`（或根级 `addRoot(activeDocPath)`）；点击 → `selectNode(docPath, uid)`（同步）；收起用 pane 状态 |
-| `detail/DetailView.vue` | 容器 | — | — | 读 `state.activeDocPath/activeNode/activePath/activeRelations/activeOutgoingLinks`；大标题、类型图标（`kindOf`）、权重徽章（`effectiveWeightOf`）、可点击标签（`setSearchQuery`）、图片、直属叶子段落、关系列表（`RelationRows` + 添加 → `openRelationPanel`）、子条目编号 + 摘要 + 添加；「在条目中定位」→ `selectNode(docPath, uid, { reveal:true })` + `setView('write')`；「查看导图」→ `setView('map')`；`Esc` → `goBack()` 或回 `write` |
-| `map/MapView.vue` | 容器 | — | — | 读 `state.view`；渲染导图工具栏（方向、连线、适应视图、缩放百分比、按层折叠、聚焦）与 `TreeMap` + `Inspector`（右侧细轨 40px 收起态） |
+| `write/WriteRow.vue` | 子组件 | `{ docPath: string; node: LoreNode; depth: number; hasChildren: boolean; rowIndex: number }` | — | 直接调用 store 动作（`updateNodeMarkdown(docPath, …)`、`toggleFold(docPath, uid)`、`addChild/addSibling/splitNode/mergeNodeWithPrevious/deleteNode/moveNode*/setHeading` 均带 `docPath`、`openTagPanel/openRelationPanel`）；`contenteditable` 编辑 + IME 保护；折叠箭头/圆点/引导线/标签 chip/关系 chip/图片（`node.html` 已含解析后的 `src`）；行尾操作；右键 `openContextMenu`（target 带 `docPath`） |
+| `map/MapView.vue` | 容器 | — | — | 读 `state.view`；渲染导图工具栏（方向、连线、适应视图、缩放百分比、按层折叠、聚焦）与 `TreeMap` + `Inspector`（按需打开，窄窗覆盖，和引用面板互斥） |
 | `map/TreeMap.vue` | 容器 | — | — | 读 `state.activeDocPath/activeIndex/foldedUids/ui.treeDirection/ui.treeEdgeStyle/mapViews`；`loreTreeEntriesFromIndex` + `layoutLoreTree`；`ResizeObserver` 实测卡片尺寸；`usePanZoom`；拖拽落点 before/after/inside → `moveNode(activeDocPath, …, { allowRoot:true })`（返回 false 时回弹）；双击/Enter/F2 → `MapEditor`；节点折叠 → `toggleFold(activeDocPath, uid)`；`watch(revealTick)` 聚焦 active |
 | `map/MapEditor.vue` | 子组件 | `{ uid: LoreNodeUid }` | `done(reason: 'commit' \| 'cancel')` | 读 `state.activeDocPath` 与 `getNode(activeDocPath, uid)`；浮动富文本编辑器 + 工具栏；`Ctrl+Enter` 保存（`updateNodeMarkdown(activeDocPath, uid, md, { group:null })`）→ emit done('commit')；`Esc` 取消；IME 保护 |
-| `map/Inspector.vue` | 容器 | — | — | 读 `state.activeNode`、直属叶子前 3 段、标签、关系、子条目；底部「查看完整详情 / 在条目中定位 / 添加关联」 |
-| `panes/ReferencesPane.vue` | 容器 | — | — | 读 `state.ui.linksOpen/referenceTab`、`activeBacklinks/activeOutgoingLinks/activeRelations`、`activeDoc`（本页目录 = 文档根/标题行）；Tab 切换 → `setReferenceTab`；点击反向链接 → `openLocation`（同步）或 `openPeek`；关闭 → `setLinksOpen(false)` |
+| `map/Inspector.vue` | 容器 | — | — | 读 `state.activeNode`、直属叶子前 3 段、标签、关系、子条目；底部「在条目中定位 / 添加关联」 |
+| `panes/ReferencesPane.vue` | 容器 | — | — | 读 `state.ui.linksOpen/referenceTab`、`activeBacklinks/activeOutgoingLinks/activeRelations`、`activeDoc`（本页目录 = 文档根/标题行）；Tab 切换 → `setReferenceTab`；设定文件夹外的库内来源通过 `metadataCache` 补充，点击后新标签定位源行，设定内来源用 `openPeek`；关闭 → `setLinksOpen(false)` |
 | `panes/PeekPanel.vue` | 容器 | — | — | 读 `state.overlays.peek`；`watch` → `resolvePeek`；渲染节点/设定集/笔记预览与进入/关闭；「进入目标」：`node`/`local-node` → `openLocation`/`selectNode`，`set` → `selectDocument`，`note` → **`await store.openNote(path)`**；用 `FloatingLayer`（拖拽 → `moveOverlay('peek',...)`） |
-| `overlays/TagPanel.vue` | 容器 | — | — | 读 `state.overlays.tagPanel`、目标节点、`meta.tagMeta`、`effectiveWeightOf`；动作 `setNodeTags/setNodeWeight/createTag/setTagWeight`；用 `FloatingLayer`（`draggable` → `moveOverlay('tagPanel',...)`） |
+| `TagPanel.vue` | 容器 | — | — | 读 `state.overlays.tagPanel`、目标节点、`meta.tagMeta`；动作 `setNodeTags`；用 `FloatingLayer`（`draggable` → `moveOverlay('tagPanel',...)`） |
 | `overlays/RelationPanel.vue` | 容器 | — | — | 读 `state.overlays.relationPanel`、`activeRelations`/`relationsOf`；目标候选 `searchLinkTargets`；动作 `addRelation/removeRelation`；`FloatingLayer` + `RelationRows` |
 | `overlays/LinkPicker.vue` | 容器 | — | — | 读 `state.overlays.linkPicker`；`searchLinkTargets`；动作 `insertLink/createLinkedNode/setLinkPickerQuery/closeLinkPicker`；`FloatingLayer` |
-| `overlays/ContextMenu.vue` | 容器 | — | — | 读 `state.overlays.contextMenu`、`state.clipboard`、`canUndo/canRedo`；渲染菜单并调用 store；`FloatingLayer`（无拖拽、点外/Esc 关闭） |
+| `overlays/ContextMenu.vue` | 容器 | — | — | 按 `viewId` 读取 `state.overlays.contextMenu`，根据选区、链接、目录和导图上下文构建命令。由 `MenuSurface` 负责布局与键盘导航。删除按子树和关系确认，快捷撤销校验文档与 `menuHistory` 版本。 |
 | `common/LinkChip.vue`（可选） | 纯展示 | `{ link: LoreOutgoingLink; raw?: string }` | `open(raw: string)`；`peek(raw: string)` | 无 store；渲染 `rl-link` / `is-unresolved` |
 | `common/external-url.ts` | 工具模块（非组件） | — | — | `export function openExternalUrl(url: string): boolean`：仅当 `isSafeExternalUrl(url)` 为真时 `window.open(url, '_blank', 'noopener,noreferrer')` 并返回 true；否则返回 false（不 import electron）。`export function openUnsupportedNotice(url: string): void`：`new Notice('不支持该链接协议：' + url)` |
-| `common/link-click.ts` | 工具模块（非组件） | — | — | `export function handleLoreHtmlClick(event: MouseEvent, docPath: string, store: LoreStore): boolean`：在 `event.currentTarget` 内匹配 `a.rl-external-link` / `span.rl-link[data-rl-link]`（`closest`）；命中则 `preventDefault()`+`stopPropagation()`：`a.rl-external-link` → `openExternalUrl(href)`（失败提示）；`span.rl-link` 读 `data-md`：以 `[[` 开头 → `void store.openLink(dataMd, docPath)`；`is-unsupported` 或非安全 URL → `openUnsupportedNotice(url)`；未命中返回 false。**所有通过 `v-html` 渲染 `node.html` 的容器必须绑定 `@click="e => handleLoreHtmlClick(e, docPath, store)"`**（DetailView / SiblingList / Inspector / PeekPanel / WriteRow 非编辑态 / TreeMap 卡片 / MapEditor 预览 / ReferencesPane 内嵌 node.html 区域） |
+| `common/link-click.ts` | 工具模块（非组件） | — | — | `export function handleLoreHtmlClick(event: MouseEvent, docPath: string, store: LoreStore): boolean`：在 `event.currentTarget` 内匹配 `a.rl-external-link` / `span.rl-link[data-rl-link]`（`closest`）；命中则 `preventDefault()`+`stopPropagation()`：`a.rl-external-link` → `openExternalUrl(href)`（失败提示）；`span.rl-link` 读 `data-md`：以 `[[` 开头 → `void store.openLink(dataMd, docPath)`；`is-unsupported` 或非安全 URL → `openUnsupportedNotice(url)`；未命中返回 false。**所有通过 `v-html` 渲染 `node.html` 的容器必须绑定 `@click="e => handleLoreHtmlClick(e, docPath, store)"`**（Inspector / PeekPanel / WriteRow 非编辑态 / TreeMap 卡片 / MapEditor 预览 / ReferencesPane 内嵌 node.html 区域） |
 | `composables/usePanZoom.ts` | — | — | — | 见 5.4 |
 | `composables/useRowWindow.ts` | — | — | — | 移植桌面 `useLoreRowWindow.js`（>80 行启用虚拟窗口；`rowIndex` 与 `WriteRow` 配合）；view 内部使用 |
 | `composables/useInlineEditor.ts`（建议） | — | — | — | 封装 `inline-dom.ts`：`compositionstart/end`、`isComposing`、`keyCode===229`、`keydown`（Enter/Shift+Enter/Tab/Shift+Tab/Alt+↑↓/Backspace 行首/↑↓ 跨行/Ctrl+B/I/U/Z/Y）、失焦提交、`[[` 检测 → `openLinkPicker`；依赖 `inline-dom` 与 store |
@@ -1554,7 +1523,7 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 | `composables/useLoreSort.ts`（可选） | — | — | — | 拖拽排序契约（圆点拖动、落点 before/after/inside、FLIP、自动滚动）；落库调 `moveNode`；保留 DOM 类名契约（见 ⑥） |
 | `editor/ImageControls.vue` `editor/ImageHiddenNotice.vue` | 可选（阶段 2） | 按需 | 按需 | 图片宽度/显隐 UI；调 `store.setNodeImageUi(docPath, uid, image.raw, { hidden, width })`；不写 HTML、不改 `![[...]]` 宽度 |
 
-> **v-html 容器点击委托（强制）**：`WriteRow`（非编辑态展示）、`SiblingList`、`DetailView`、`TreeMap` 卡片、`Inspector`、`MapEditor` 预览、`PeekPanel`、`ReferencesPane` 中任何渲染 `node.html` 的元素都必须绑定 `@click="e => handleLoreHtmlClick(e, docPath, store)"`（`common/link-click.ts`），阻止 Electron 默认导航；`WriteRow` 的 `contenteditable` 内原子链接点击由 `useInlineEditor` 调同一 helper 处理。
+> **v-html 容器点击委托（强制）**：`WriteRow`（非编辑态展示）、`TreeMap` 卡片、`Inspector`、`MapEditor` 预览、`PeekPanel`、`ReferencesPane` 中任何渲染 `node.html` 的元素都必须绑定 `@click="e => handleLoreHtmlClick(e, docPath, store)"`（`common/link-click.ts`），阻止 Electron 默认导航；`WriteRow` 的 `contenteditable` 内原子链接点击由 `useInlineEditor` 调同一 helper 处理。
 
 ### 5.2 统一规则
 
@@ -1572,19 +1541,22 @@ export function createLoreStore(options: CreateLoreStoreOptions): LoreStore
 | 键 / 交互 | 行为 | Store 调用 |
 |---|---|---|
 | `Enter` | 光标处拆分富文本为 `before`/`after`（`splitInlineAtOffset`） | `splitNode(docPath, uid, before, after)`；焦点到新节点开头（heading 上 Enter → 新节点成为首个子节点） |
-| `Shift+Enter` | 插入 `<br>` 软换行 | 提交后 `updateNodeMarkdown(docPath, uid, md)` |
+| 多行粘贴 | 对选区可择一替换或添加为新节点，空行复用第一行 | 分组记入撤销历史，保留空行已有的节点 ID 和批注 |
+| 左键拖选 | 从正文向上或向下拖，跨节点按字符选择，靠近边缘自动滚动 | 保留选区两端挂载。Ctrl/Cmd+C 或右键复制时首尾按选区截取，中间按可见节点顺序补齐正文和批注，排除按钮、标签、折叠摘要与隐藏节点。Esc 取消。单行编辑与圆点拖动保持原行为 |
+| `Shift+Enter` | 进入当前节点下方的批注 | 已有批注时定位到末尾。批注内 Shift+Enter 换行，Esc 返回正文，Enter 新建下一节点 |
+| `Alt+Enter` | 插入 `<br>` 软换行 | 提交后 `updateNodeMarkdown(docPath, uid, md)` |
 | `Tab` | 降级（成为前一兄弟的最后子节点） | `indentNode(docPath, uid)`；失败保持焦点（heading 不可降级） |
 | `Shift+Tab` | 升级（成为原父的下一个兄弟） | `outdentNode(docPath, uid)`；父为 heading / 节点为 heading 时返回 false |
 | `Alt+↑` / `Alt+↓` | 与前一/后一兄弟交换 | `moveNodeUp(docPath, uid)` / `moveNodeDown(docPath, uid)` |
-| `Ctrl/Cmd+Enter` | 进入节点阅读视图 | `selectNode(docPath, uid, { switchView:'detail' })`（同步） |
-| 行首 `Backspace` | 合并到前一兄弟（子节点上提）；无前兄弟则升级 | `mergeNodeWithPrevious(docPath, uid, mergedMarkdown)`；光标定位到合并点 |
-| `↑` / `↓`（非组合输入） | 跨行移动焦点（行首/行尾规则沿用桌面） | 组件本地 |
+| 空行 `Backspace` / `Delete` | 删除当前节点，长按连发不触发 | 复用菜单的删除确认和撤销。有子树、关系或批注时先确认 |
+| 非空行首 `Backspace` | 合并到前一兄弟（确认后保留子节点深度）；无前兄弟则升级 | `mergeNodeWithPrevious(docPath, uid, mergedMarkdown)`；光标定位到合并点 |
+| `↑` / `↓`（非组合输入） | 首末视觉行跨节点，优先保留光标横坐标 | 组件本地 |
 | `Ctrl/Cmd+Z` / `Shift+Z` / `Y` | 撤销 / 重做 | `undo(docPath)` / `redo(docPath)` |
 | `Ctrl/Cmd+B` / `I` / `U` | 富文本格式 | `applyInlineFormat` → 提交 `updateNodeMarkdown(docPath, uid, md)` |
 | `[[` 输入 | 弹出链接选择器；`replaceRange` = 从 `[[` 到光标的源节点 markdown 偏移 | `openLinkPicker({ docPath, nodeUid, x, y, replaceRange, query:'' })` |
 | 粘贴（纯文本/HTML/图片） | 文本按 `pastePlainText(docPath, …)` 或插入光标处；图片 → `useLoreImages` → `importImage(docPath, …)` | 见 store |
 | 拖入图片（文件） | 同粘贴图片 | `importImage(docPath, uid, input)` |
-| 双击行 / 点击圆点 | 双击进入详情；点击圆点进入/聚焦分支（或拖拽排序） | `selectNode(docPath, uid, {switchView:'detail'})` / `setNavFocus`；拖拽 `moveNode(docPath, …)` |
+| 点击圆点 | 进入/聚焦分支（或拖拽排序） | `setNavFocus`；拖拽 `moveNode(docPath, …)` |
 | 图片点击 | 显示控制（阶段 2） | 组件本地 / `setNodeImageUi(docPath, uid, image.raw, …)` |
 | 点击链接原子 / 外链 | 编辑态下 `span.rl-link` 跳转或 Peek；`a.rl-external-link` 经 `openExternalUrl`；`is-unsupported`（含 `http://file/...`）只提示 | `handleLoreHtmlClick(e, docPath, store)`（阻止光标移动/默认导航） |
 
@@ -1625,10 +1597,10 @@ export function usePanZoom(options: UsePanZoomOptions): {
 
 ### 6.1 命名与作用域
 
-- **所有 class 以 `rl-` 开头**（`rl-shell`、`rl-header`、`rl-nav`、`rl-nav-node`、`rl-write`、`rl-row`、`rl-detail`、`rl-sibling`、`rl-map`、`rl-tm-node`、`rl-inspector`、`rl-refs`、`rl-peek`、`rl-tag-panel`、`rl-relation-panel`、`rl-link-picker`、`rl-context-menu`、`rl-floating`、`rl-chip`、`rl-btn`、`rl-icon`、`rl-divider`、`rl-link`、`rl-image` …）。
+- **所有 class 以 `rl-` 开头**（`rl-shell`、`rl-header`、`rl-nav`、`rl-nav-node`、`rl-write`、`rl-row`、`rl-detail`、`rl-map`、`rl-tm-node`、`rl-inspector`、`rl-refs`、`rl-peek`、`rl-tag-panel`、`rl-relation-panel`、`rl-link-picker`、`rl-context-menu`、`rl-floating`、`rl-chip`、`rl-btn`、`rl-icon`、`rl-divider`、`rl-link`、`rl-image` …）。
 - 状态类统一：`.is-active`、`.is-selected`、`.is-folded`、`.is-collapsed`、`.is-unresolved`、`.is-drag-over`、`.is-dragging`、`.is-invalid`、`.is-loading`、`.is-narrow`、`.is-compact`。禁止用 `!` 前缀或与 Obsidian 原生类冲突的名字。
 - 所有规则限制在 `.rl-root` / `.rl-portal` 或 `.rl-` 类自身之下；**禁止**覆盖 `body`、`.workspace-*`、`.modal`、`.menu` 等 Obsidian 选择器；不使用 `!important`（除非有注释说明的宿主覆盖）。
-- 浮层 Teleport 到 body 时根节点写 `class="rl-root rl-portal rl-floating"`（以继承 `--rl-*`、`--lw-*` 变量并应用主题）。
+- 浮层 Teleport 到 body 时根节点写 `class="rl-root rl-portal rl-floating"`（以继承 `--rl-*` 变量并应用主题）。
 
 ### 6.2 CSS 变量（`src/styles/main.css` 已定义，view 扩展时保持）
 
@@ -1650,11 +1622,10 @@ export function usePanZoom(options: UsePanZoomOptions): {
 | `--rl-radius-s/m/l` | `var(--radius-s/m/l, fallback)` | 圆角 |
 | `--rl-shadow` / `--rl-shadow-l` | `var(--shadow-s/l, fallback)` | 浮层/卡片阴影 |
 | `--rl-font` / `--rl-font-mono` | `var(--font-text, ...)` / `var(--font-monospace, ...)` | 字体 |
-| `--rl-nav-w` `--rl-list-w` `--rl-detail-w` | 运行时由 `LoreShell` 内联设置 | 三栏宽度（来自 `loreWidths`） |
+| `--rl-nav-w` `--rl-detail-w` | 运行时由 `LoreShell` 内联设置 | 栏宽度（来自 `loreWidths`） |
 | `--rl-z-menu` `--rl-z-panel` `--rl-z-picker` `--rl-z-peek` | 1000 / 1010 / 1020 / 990 | 浮层层级 |
-| `--lw-cyan` `--lw-cyan-soft` `--lw-core-fill` `--lw-white` `--lw-dim` `--lw-violet` `--lw-moon` | 暗色默认值 + `.theme-light` 覆盖 | `WeightIcon.vue` 专用；**必须有亮色覆盖**（已在 main.css 提供，可调整但不得删除覆盖） |
 
-- 语义色（标签/关系/权重/文字颜色/底色）使用 `TAG_PALETTE`、`relColor`、`EDITOR_TEXT_COLORS`、`EDITOR_HIGHLIGHT_COLORS`、`ENTRY_WEIGHTS[].color`，以 CSS 变量或内联 style 注入；**不得**用固定深色写死表面/文字颜色。
+- 语义色（标签/关系/文字颜色/底色）使用 `TAG_PALETTE`、`relColor`、`EDITOR_TEXT_COLORS`、`EDITOR_HIGHLIGHT_COLORS`，以 CSS 变量或内联 style 注入；**不得**用固定深色写死表面/文字颜色。
 - 亮/暗主题验证：所有界面在 `.theme-light` 与 `.theme-dark`（以及用户自定义主题）下文字可读、边框可见、浮层有阴影；Obsidian 主题变量名以宿主提供为准，缺失时使用 `var(--x, fallback)`。
 - 禁止在 CSS 中引用外部图片/字体/网络资源（安装脚本只复制 3 个文件；资源需内联或系统字体）。
 
@@ -1663,14 +1634,14 @@ export function usePanZoom(options: UsePanZoomOptions): {
 | 元素 | 必需 class / data 属性 |
 |---|---|
 | 工作台根 | `.rl-root.rl-shell`；窄档加 `.is-narrow` |
-| 页头 | `.rl-header`；视图按钮带 `data-view="write\|detail\|map"` 与 `.is-active` |
-| 三栏 | `.rl-nav`、`.rl-list`、`.rl-detail`、`.rl-main`；收起细轨 `.rl-rail`；分隔条 `.rl-divider`（`role="separator"`、`tabindex="0"`、`data-pane`） |
+| 页头 | `.rl-top`（异常状态用 `.rl-header`）；视图按钮带 `data-view="write\|map\|orbit"` 与 `.is-active` |
+| 两栏 | `.rl-nav`、`.rl-detail`、`.rl-main`；收起目录用页头按钮恢复；分隔条 `.rl-divider`（`role="separator"`、`tabindex="0"`、`data-pane`） |
 | 导航节点 | `.rl-nav-node[data-uid]`、`.rl-nav-node__fold`、`.rl-nav-node__label`、`.rl-nav-guide`；折叠态 `.is-folded` |
 | 大纲行 | `.rl-row[data-uid]`、`.rl-row__fold`、`.rl-row__bullet`、`.rl-row__guide`、`.rl-row__text`（`contenteditable="true"`）、`.rl-row__chips`、`.rl-row__actions`、`.rl-row__image` |
 | 行内原子 | `.rl-link[data-rl-link="1"]`、`.rl-image`、`.is-unresolved` |
 | 导图卡片 | `.rl-tm-node[data-uid]`、`.rl-tm-node.is-active`、`.rl-tm-node.is-drop-before/.is-drop-after/.is-drop-inside`；画布 `.rl-tm-canvas`、连线 `path.rl-tm-edge` |
 | 浮层 | `.rl-floating` + 具体 `.rl-tag-panel` / `.rl-relation-panel` / `.rl-link-picker` / `.rl-context-menu` / `.rl-peek`；挂载在 `body > .rl-root.rl-portal` |
-| 标签/权重 chip | `.rl-chip.is-tag`、`.rl-chip.is-weight`、`.rl-chip.is-relation` |
+| 标签 chip | `.rl-chip.is-tag`、`.rl-chip.is-relation` |
 
 ---
 
@@ -1723,7 +1694,7 @@ export function usePanZoom(options: UsePanZoomOptions): {
 
 ### 7.6 P6 —— 块 ID 懒生成与落盘
 
-- 触发：`setNodeTags`（非空）、`setNodeWeight`（非 null）、`setNodeKind`（非 null）、`setNodeImageUi`（非 null）、`addRelation` 的 `node` 端点、`insertLink`/`createLinkedNode` 的目标节点。
+- 触发：`setNodeTags`（非空）、`setNodeKind`（非 null）、`setNodeImageUi`（非 null）、`addRelation` 的 `node` 端点、`insertLink`/`createLinkedNode` 的目标节点。
 - `ensureBlockId` 必须在**返回前**把块 ID 写入 Markdown 并落盘成功（`await flush`），因为随后写入的 `[[...#^id]]` 需要 Obsidian 能解析到目标；落盘失败 → 回滚 ID、返回 null、动作失败。
 - 所有 `blockType`（含 `text` 与 `heading`）的行尾 `^id` 都由解析器提取（见 1.4.3：text 行同样执行 `extractBlockId`）；因此 `ensureBlockId` 对任意节点通用。text 行写入 `^id` 不会落入正文，重解析 `blockId` 与 meta 键保持一致。
 - 已有 `!dirty` 节点：只在该行 `rawLines[last]` 末尾追加 ` ^id`（去掉行尾空白后），保持 `dirty=false`，不重排缩进/其它行。新节点或已 dirty 节点：设 `blockId` + `dirty=true`，由序列化输出。
@@ -1734,10 +1705,10 @@ export function usePanZoom(options: UsePanZoomOptions): {
 - **删除节点**（`deleteNode`）：见 3.3；关系级联删除；`meta.nodes` 删除；历史快照保存节点 + 文档相关 meta + 涉及关系（**不含 tagMeta**），`undo` 恢复。删除后剩余树自动满足 I1–I6，无需归一。
 - **合并**（`mergeNodes`）：
   - 前置：`source` 或 `target` 为 `heading` 或 `image` 时拒绝（返回 false；heading 的合并会破坏标题父级/后缀/层级不变式；image 是原子行）。候选树仍须通过 `validateLoreTreeInvariants`（含 I6）。
-  - 内容归一：`mergedMarkdown` 按 `updateNodeMarkdown` 的 I6 规则归一 target（bullet/empty 按 trim 互转；empty 目标并入文字 → 变 `bullet`；quote 行 trim/去空行；text/heading 须非空且 text 不命中行首语法；非法 → false，不改）；`target.heading` 保持（转 empty 时归 0）。**修复「合并进 empty 丢字」**。
-  1. target 保留 uid；若 target 无 blockId 且（source 有 blockId，或 source 有 meta/关系）→ 同步生成 target 的 `rl-xxxxxx`（唯一性检查同 7.6；写回排队，不等待落盘）。
-  2. `target.markdown = mergedMarkdown`（归一后）、`dirty=true`；source 的子节点上提为 target 的同级紧随 target 之后（`parentId = target.parentId`，缩进变化 → `dirty=true`）。
-  3. source meta 合并：tags 并集（target 在前，去重、`sanitizeNodeTags`）；显式 weight：target 优先，target 无显式且 source 有显式 → 继承 source；kind：target 优先，target 无 → 继承 source；imageUi：`{ ...source.imageUi, ...target.imageUi }`。
+  - 内容归一：`mergedMarkdown` 按 `updateNodeMarkdown` 的 I6 规则归一 target（bullet/empty 按 trim 互转；empty 目标并入文字 → 变 `bullet`；quote 行 trim/去空行；text 不命中行首语法；非法 → false，不改）；`target.heading` 保持（转 empty 时归 0）。**修复「合并进 empty 丢字」**。
+  1. target 保留 uid；target 无 blockId 时沿用 source 已有的 ID。双方都有 ID 时，本文引用经确认后在同一次历史操作中迁移到 target，外部笔记仍引用 source 的情况下阻止合并。
+  2. `target.markdown = mergedMarkdown`（归一后）、`dirty=true`；source 的子节点保持原深度，追加至 target 子节点末尾。
+  3. source meta 合并：tags 并集（target 在前，去重、`sanitizeNodeTags`）；kind：target 优先，target 无 → 继承 source；imageUi：`{ ...source.imageUi, ...target.imageUi }`。
   4. 关系：`remapNodeRelations(relations, docPath, sourceBlockId, targetBlockId)` 后按（from,to,label）去重；source meta 键删除；source 节点移除。
   5. 历史快照（节点 + 文档相关 meta + 关系，不含 tagMeta）可整体撤销。
 - **复制**（`copySubtree`）：纯 Markdown 子树，`stripBlockIds=true`，不携带 meta/relations；不修改文档。
@@ -1746,7 +1717,7 @@ export function usePanZoom(options: UsePanZoomOptions): {
 
 ### 7.8 P8 —— 数据保存与内存一致性
 
-- `data.json` 的 `meta`/`ui`/`settings` 变更后 200ms 防抖保存（`DATA_SAVE_DEBOUNCE_MS`）；`save()` 取消防抖并立即写；`meta`/`settings` 关键动作（关系增删、标签/权重、设置）在返回 Promise 前**等待保存完成**（或者在 action 结束前 `await persistData()`），保证操作返回即持久。
+- `data.json` 的 `meta`/`ui`/`settings` 变更后 200ms 防抖保存（`DATA_SAVE_DEBOUNCE_MS`）；`save()` 取消防抖并立即写；`meta`/`settings` 关键动作（关系增删、标签、设置）在返回 Promise 前**等待保存完成**（或者在 action 结束前 `await persistData()`），保证操作返回即持久。
 - `state.meta` 与 `state.ui` 即 `data.json` 的权威内存镜像；不要在别处缓存第二份可写副本。
 - `ui` 高频字段（scroll/pan/ zoom）用防抖保存，不阻塞交互。
 - 保持 `data.json` 中未知的顶层字段？**不保留**：结构由 `LorePluginData` 定义；但 `version > 1` 时拒绝写入（见 1.5）。
@@ -1827,8 +1798,8 @@ export function usePanZoom(options: UsePanZoomOptions): {
 
 **可以验证（`npm run verify` + Node 单测）**
 
-- 纯逻辑：Markdown 解析/序列化（含真实笔记临时副本的字节级回归）、`titleMode` 三模式与持久化探测、`doc-path.ts` 标题/路径清洗（含 `C#`、`a ^b`、`[x]`、`{y}`）、text 行块 ID 提取、行内 Markdown ↔ HTML/文本、块 ID、**重复块 ID 降级与 warnings**、双链解析/生成（默认完整路径 + 别名）/反向链接、树索引/路径/不变式校验（I1–I6）与落点辅助（`resolveLastChildTarget` / `resolveDocumentAppendParent`）、移动计划/历史、权重/分类/标签色/关系校验、搜索/高亮、导图布局/折叠、导航缩进/收起、三栏宽度；所有结构动作的 `parse → 操作 → serialize → parse` 等价性回归。
-- store 行为（用 `MemoryVaultAdapter`）：多文档加载与 `docPath` 维度动作、防抖写回（fake timers 或注入 `now`）、首次备份、自身写入回声抑制、外部修改冲突与两种解决、重命名/删除迁移（含 `meta.docs`/`meta.orphans.docs` 与 `navFold`）、节点删除级联与撤销、标签/权重/块 ID 懒生成（含 text 行与重复 ID 节点重写）、关系增删与去重、复制/剪切/粘贴（含 heading 保留/降级）、导入/图片附件路径解析、**embed 解析（`resolveEmbed`/`refreshEmbeds`/`importImage` 后 `node.html` 带 src；`embedResolver` 注入）**、`createDocument`（路径清洗/重名/`titleMode:'none'` 不翻转）、`setDocumentTitleMode` 转换及失败回滚、大纲折叠（`foldedByDoc`）与导航树折叠（`navFoldKeys`/`collapseNavUnrelated`）互不干扰、`openNote` 同名笔记按完整路径打开、`insertLink` 同名目标按完整路径、**元数据/关系单步 undo（先 ensureBlockId 再压快照，undo 保留块 ID）**、UI 状态持久化与恢复。
+- 纯逻辑：Markdown 解析/序列化（含真实笔记临时副本的字节级回归）、`titleMode` 三模式与持久化探测、`doc-path.ts` 标题/路径清洗（含 `C#`、`a ^b`、`[x]`、`{y}`）、text 行块 ID 提取、行内 Markdown ↔ HTML/文本、块 ID、**重复块 ID 降级与 warnings**、双链解析/生成（默认完整路径 + 别名）/反向链接、树索引/路径/不变式校验（I1–I6）与落点辅助（`resolveLastChildTarget` / `resolveDocumentAppendParent`）、移动计划/历史、分类/标签色/关系校验、搜索/高亮、导图布局/折叠、导航缩进/收起、三栏宽度；所有结构动作的 `parse → 操作 → serialize → parse` 等价性回归。
+- store 行为（用 `MemoryVaultAdapter`）：多文档加载与 `docPath` 维度动作、防抖写回（fake timers 或注入 `now`）、首次备份、自身写入回声抑制、外部修改冲突与两种解决、重命名/删除迁移（含 `meta.docs`/`meta.orphans.docs` 与 `navFold`）、节点删除级联与撤销、标签/块 ID 懒生成（含 text 行与重复 ID 节点重写）、关系增删与去重、复制/剪切/粘贴（含 heading 保留/降级）、导入/图片附件路径解析、**embed 解析（`resolveEmbed`/`refreshEmbeds`/`importImage` 后 `node.html` 带 src；`embedResolver` 注入）**、`createDocument`（路径清洗/重名/`titleMode:'none'` 不翻转）、`setDocumentTitleMode` 转换及失败回滚、大纲折叠（`foldedByDoc`）与导航树折叠（`navFoldKeys`/`collapseNavUnrelated`）互不干扰、`openNote` 同名笔记按完整路径打开、`insertLink` 同名目标按完整路径、**元数据/关系单步 undo（先 ensureBlockId 再压快照，undo 保留块 ID）**、UI 状态持久化与恢复。
 - 安全/清洗：`sanitizeInlineHtml(renderInlineMarkdown('[[大静默|静默]]'))` 保留 `rl-link` 原子的 `data-rl-link/data-md/data-linkpath/data-subpath/contenteditable`；`cleanInlineHtml` → `serializeInlineDom` 还原 `[[大静默|静默]]`（DOM 用例需 DOM 环境：可用 jsdom/happy-dom 或留待 Obsidian 内验证；引入新 devDependency 需架构师批准）；伪造 `span.rl-link[data-md]` 被剥离；`renderInlineMarkdown('[3](http://file/x.md)')` 不产生 `<a>`/`href`；`a.rl-external-link` 带 `target="_blank"`、`rel="noopener noreferrer"`；`isSafeExternalUrl('http://file/x') === false`、`isSafeResourceUrl('app://…') === true`。`handleLoreHtmlClick` 的点击分派（外链/双链/unsupported）可用 DOM 环境单测。
 - 静态构建产物：存在性、manifest/package 契约、CJS/外部化/语法、CSS 命名与变量。
 
@@ -1854,10 +1825,10 @@ export function usePanZoom(options: UsePanZoomOptions): {
 - 测试用法：`const notes = loadRealNotes(); describe.skipIf(!notes)('真实笔记回归', () => { ... })`；把 `notes.fushi` 的内存字符串直接传入 `parseLoreMarkdown` / `serializeLoreDocument`，不落盘。
 - 合成 fixture 放 `tests/fixtures/*.md`（覆盖 Tab、引用、图片、行内 HTML、双链、块 ID、空列表项、松散列表、多 H1、孤立 H1、**含块 ID 的裸文本行（text）**、**标题后跟列表 + 标题已有 heading 子节点**、**含 `![[附件.png]]` 嵌入的笔记**、**重复 `^lingneng` 块 ID**、**多 H1 的 addRoot/outdent/indent/split 结构操作样本**等边界），可入库、可自由读写临时目录。
 - 阶段 1 验收时必须给出：设置 `LORE_TEST_NOTES_DIR=<临时副本>` 后跑 `npm run test` 的输出；不得把「未设置环境变量而跳过」当作真实笔记回归通过。
-- 内容级往返测试（必须）：对浮世 6 个 empty 行（10/629/632/659/919/1036）执行 `updateNodeMarkdown(docPath, uid, '内容')` → blockType 变 `bullet`、序列化 `- 内容`、重解析文本不丢；空行后一行行首 Backspace 合并进 empty target → target 变 `bullet` 且文本保留；清空 quote/text 的 `updateNodeMarkdown` 返回 false 且节点不变；对 text 输入 `- x`/`> x`/`# x` 返回 false；对 bullet(heading=0) 输入 `# x` 返回 false；`setHeading(docPath, bulletUid, 0)` 在 markdown 以 `# ` 开头时返回 false；image 参与 split/merge 返回失败。
+- 内容级往返测试（必须）：对浮世 6 个 empty 行（10/629/632/659/919/1036）执行 `updateNodeMarkdown(docPath, uid, '内容')` → blockType 变 `bullet`、序列化 `- 内容`、重解析文本不丢；空行后一行行首 Backspace 合并进 empty target → target 变 `bullet` 且文本保留；清空 quote/text/heading 可保存并重开，原类型和层级不变；对 text 输入 `- x`/`> x`/`# x` 返回 false；对 bullet(heading=0) 输入 `# x` 返回 false；`setHeading(docPath, bulletUid, 0)` 在 markdown 以 `# ` 开头时返回 false；image 参与 split/merge 返回失败。
 - 结构操作往返测试（不依赖真实笔记，使用上述 fixture + 浮世临时副本）：每个结构动作执行后断言 `validateLoreTreeInvariants` 为空且 `parse(serialize(doc, {preserveRaw:false}))` 的 `parentId/顺序/blockType/heading/markdown/blockId` 与内存一致；对 `outdent(浮世 H1 子节点)`、`addRoot(浮世)`、`indentNode(浮世 heading)`、`moveNode(heading → bullet)` 断言返回失败且节点树不变。
 - 导入/粘贴/复制测试（必须）：`parseLoreImport('# H\n- a', { format:'md' })` 返回 heading `H` + 子 bullet `a`（不吞 H1）；`createDocument` 新文档导入 `# H\n- a` → 两节并存；导入 `## 小节\n- a` → 落入 `# 标题` 子树或降级 bullet（满足不变式）；`pastePlainText` 以 `# ` 开头的文本粘贴到 bullet 目标下 → heading 降级为 bullet（`- # …`）且文本不丢；`duplicateNode(根 heading)` 保留 heading 与子节点；把 `# 标题\n- a` 粘贴到浮世 non-heading 目标不返回 [] 且不丢行。
-- 元数据/关系历史测试（必须）：`setNodeTags` 给无块 ID 节点 → undo → 节点仍有块 ID（磁盘/内存均保留）且标签回退；`addRelation` → undo → 关系消失、端点块 ID 保留；`removeRelation` → undo → 关系恢复；`createTag`/`setTagWeight` 后 undo 不改变 `tagMeta`；`undo` 后 `tagMeta` 不被快照回滚。
+- 元数据/关系历史测试（必须）：`setNodeTags` 给无块 ID 节点 → undo → 节点仍有块 ID（磁盘/内存均保留）且标签回退；`addRelation` → undo → 关系消失、端点块 ID 保留；`removeRelation` → undo → 关系恢复；`createTag` 后 undo 不改变 `tagMeta`；`undo` 后 `tagMeta` 不被快照回滚。
 
 ### 8.5 阶段 0 → 阶段 1 待接入清单（已知缺口）
 

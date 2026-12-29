@@ -1,25 +1,25 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 设定工作台外壳（LoreShell，零 props 容器；契约见 docs/CONTRACTS.md 5.1 / 6.3）。
  *
  * 布局：
- * - 宽档（> 1099px）：页头 + 列矩阵（左侧目录 `.rl-nav` | 16px 分隔条 | 阅读视图同级条目列 `.rl-list` | 主区 `.rl-main`
- *   | 右侧链接与引用 `.rl-detail`）。三列均可拖拽 / 键盘（`←/→ ±10`、`Shift ±40`、`Home` 复位）调宽，
- *   并收起为 40px 细轨（`.rl-rail`）。
- * - 窄档（≤ 1099px）：单主屏 + 左侧 40px 常驻细轨；目录 / 同级条目列改为抽屉（`.rl-drawer` + 遮罩），
- *   链接与引用面板改为覆盖在 `.rl-main` 右侧的浮层。
- * - 主区按 `store.view` 渲染：`WriteView`（write）/ `DetailView`（detail，左侧配 `DetailList`）/
- *   `MapView`（map；MapView 自身已含右侧条目摘要列 `Inspector`，故外壳不重复渲染；仅当 MapView 缺失时
- *   才在右侧列渲染 `Inspector` 作为降级）。
+ * - 宽档（> 1099px）：页头 + 列矩阵（左侧目录 `.rl-nav` | 1px 分隔线 | 主区 `.rl-main`
+ *   | 右侧链接与引用 `.rl-detail`）。两列均可拖拽 / 键盘（`←/→ ±10`、`Shift ±40`、`Home` 复位）调宽，
+ *   收起后通过页头按钮重新打开。
+ * - 窄档（≤ 1099px）：单主屏 + 页头目录入口；目录改为抽屉（`.rl-drawer` + 遮罩），
+ *   引用面板按剩余空间停靠在右侧或底部。
+ * - 主区按 `store.view` 渲染：`WriteView`（write）/ `MapView`（map；MapView 自身已含右侧条目摘要列
+ *   `Inspector`，故外壳不重复渲染；仅当 MapView 缺失时才在右侧列渲染 `Inspector` 作为降级）。
  *
- * 三视图切换：`store.setView` 保留当前条目；外壳按 `view::docPath` 记录各面板滚动容器的 `scrollTop/scrollLeft`，
+ * 视图切换：`store.setView` 保留当前条目；外壳按 `view::docPath` 记录各面板滚动容器的 `scrollTop/scrollLeft`，
  * 在手动切换视图 / 文档后恢复（若同一次切换里带有 `revealTick` 定位请求，则让面板自行滚动到条目）。
  *
  * 面板发现：使用 `import.meta.glob` 按约定路径（扁平 `./X.vue` 与契约子目录 `./dir/X.vue`）延迟加载；
  * 缺失时渲染最小占位（`.rl-panel-state`），不阻塞其余界面。浮层宿主按 `state.overlays` 渲染已交付的
  * `TagPanel / RelationPanel / LinkPicker / ContextMenu / PeekPanel`，缺失时用 `FloatingLayer` 最小占位并保证可关闭。
  *
- * 全局键盘：`Alt+←/→` 后退 / 前进（非编辑焦点）；`Esc` 依次关闭 contextMenu → linkPicker → tagPanel/relationPanel → peek，
+ * 工作台内键盘：`Alt+←/→` 后退 / 前进（非编辑焦点）；`Esc` 依次关闭 contextMenu → linkPicker → tagPanel/relationPanel → peek，
  * 否则关闭窄档抽屉。状态横幅：外部修改冲突 / 写回失败 / 致命错误 / 解析告警 / 保存中指示。
  */
 
@@ -40,20 +40,26 @@ import {
   type PropType,
 } from 'vue'
 import type { LoreStore } from '../core/contracts'
+import OrbitView from './OrbitView.vue'
 import type { LoreOverlayState, LorePaneKey, LoreViewMode } from '../core/types'
 import {
   LORE_PANE,
-  MAIN_MIN,
+  DIVIDER_W,
+  referenceColumnLimit,
+  footerLayout,
   RAIL_W,
   clampWidth,
   keyboardDelta,
   loreWidths,
   resetWidth,
 } from '../core/lore-layout'
+import { Notice } from 'obsidian'
+import { WORKBENCH } from './workbench'
 import HeaderBar from './HeaderBar.vue'
+import ContextMenu from './ContextMenu.vue'
+import { DELETE_EMPTY_ROW, MERGE_ROW, PASTE_LINES } from './lore-context'
 import NavPane from './NavPane.vue'
 import FloatingLayer from './components/FloatingLayer.vue'
-import { markRevealConsumed } from './common/reveal-consume'
 
 defineOptions({ name: 'LoreShell' })
 
@@ -97,12 +103,6 @@ type PanelModule = { default: Component }
 const panelModules = import.meta.glob<PanelModule>([
   './WriteView.vue',
   './write/WriteView.vue',
-  './DetailList.vue',
-  './detail/DetailList.vue',
-  './SiblingList.vue',
-  './detail/SiblingList.vue',
-  './DetailView.vue',
-  './detail/DetailView.vue',
   './MapView.vue',
   './map/MapView.vue',
   './Inspector.vue',
@@ -118,8 +118,6 @@ const panelModules = import.meta.glob<PanelModule>([
   './overlays/RelationPanel.vue',
   './LinkPicker.vue',
   './overlays/LinkPicker.vue',
-  './ContextMenu.vue',
-  './overlays/ContextMenu.vue',
 ])
 
 const PanelLoading = defineComponent({
@@ -214,16 +212,6 @@ const writePanel = loadPanel(
   '节点大纲',
   '编辑设定树的 WriteView 面板'
 )
-const detailListPanel = loadPanel(
-  ['./DetailList.vue', './detail/DetailList.vue', './SiblingList.vue', './detail/SiblingList.vue'],
-  '同级条目列',
-  '阅读视图左侧的 DetailList 兄弟条目列表'
-)
-const detailViewPanel = loadPanel(
-  ['./DetailView.vue', './detail/DetailView.vue'],
-  '条目详情',
-  '阅读视图的 DetailView 详情面板'
-)
 const mapViewPanel = loadPanel(
   ['./MapView.vue', './map/MapView.vue'],
   '视觉导图',
@@ -244,7 +232,7 @@ const peekPanelSlot = loadPanel(
   '侧边查看',
   'Peek 预览面板'
 )
-const tagPanelSlot = loadPanel(['./TagPanel.vue', './overlays/TagPanel.vue'], '标签与权重', 'TagPanel 面板')
+const tagPanelSlot = loadPanel(['./TagPanel.vue', './overlays/TagPanel.vue'], '编辑标签', 'TagPanel 面板')
 const relationPanelSlot = loadPanel(
   ['./RelationPanel.vue', './overlays/RelationPanel.vue'],
   '关联关系',
@@ -255,12 +243,6 @@ const linkPickerSlot = loadPanel(
   '链接选择器',
   'LinkPicker 面板'
 )
-const contextMenuSlot = loadPanel(
-  ['./ContextMenu.vue', './overlays/ContextMenu.vue'],
-  '右键菜单',
-  'ContextMenu 面板'
-)
-
 /* ============================================================================
  * 状态投影（store 缺失 / 加载 / 错误 / 就绪）
  * ========================================================================== */
@@ -293,7 +275,6 @@ const warnings = computed<string[]>(() => store?.state.warnings ?? [])
 const warningCount = computed(() => warnings.value.length)
 
 const navClosed = computed(() => ui.value?.navClosed === true)
-const listClosed = computed(() => ui.value?.listClosed === true)
 const detailClosed = computed(() => ui.value?.detailClosed === true)
 const linksOpen = computed(() => ui.value?.linksOpen === true)
 
@@ -302,35 +283,46 @@ const linksOpen = computed(() => ui.value?.linksOpen === true)
  * ========================================================================== */
 
 const shellEl = ref<HTMLElement | null>(null)
+const mainEl = ref<HTMLElement | null>(null)
+const footer = ref(footerLayout({ left: 0, right: 0, top: 0, bottom: 0 }, { left: 0, right: 0 }))
 const containerWidth = ref(
   typeof window === 'undefined' ? 1440 : Math.min(Math.max(window.innerWidth, 320), 4000)
 )
 let resizeObserver: ResizeObserver | null = null
 
-const showRefs = computed(() => linksOpen.value)
+const host = inject(WORKBENCH, null)
+const contextMenu = ref<InstanceType<typeof ContextMenu> | null>(null)
+provide(DELETE_EMPTY_ROW, (path, uid) => contextMenu.value?.deleteEmptyRow(path, uid))
+provide(MERGE_ROW, (...args) => contextMenu.value?.mergeRow(...args))
+provide(PASTE_LINES, (...args) => contextMenu.value?.pasteLines(...args))
+const focused = host?.focused ?? ref(false)
+const branch = host?.branch ?? ref(null)
+const branchNode = computed(() => branch.value && store?.getNode(branch.value.path, branch.value.uid))
+watch(() => [activeDocPath.value, store?.state.activeUid, store?.state.activeIndex], () => host?.reconcileBranch())
+
+const showRefs = computed(() => !focused.value && linksOpen.value)
 /** MapView 自身已内嵌右侧 Inspector；仅当 MapView 缺失时由外壳在右列渲染 Inspector 作为降级。 */
 const showMapInspector = computed(() => view.value === 'map' && !mapViewPanel.present)
 
 const widths = computed(() => {
-  if (!store) return { nav: LORE_PANE.nav.def, list: 0, detail: 0, narrow: false }
+  if (!store) return { nav: LORE_PANE.nav.def, detail: 0, narrow: false }
   const u = store.state.ui
   return loreWidths({
     view: view.value,
     innerWidth: containerWidth.value,
     navWidth: u.widths.nav,
-    listWidth: u.widths.list,
     detailWidth: u.widths.detail,
     navClosed: u.navClosed,
-    listClosed: u.listClosed,
     // 引用列打开时不受导图摘要列的 detailClosed 影响
     detailClosed: showRefs.value ? false : u.detailClosed,
   })
 })
 
 const narrow = computed(() => widths.value.narrow || containerWidth.value <= 1099)
-const refsAsOverlay = computed(
-  () => narrow.value || (view.value !== 'write' && containerWidth.value < 1440)
-)
+const columnLimit = computed(() => referenceColumnLimit(
+  containerWidth.value, narrow.value || navClosed.value ? 0 : widths.value.nav
+))
+const refsStacked = computed(() => columnLimit.value === 0)
 const showRightPane = computed(() => showRefs.value || showMapInspector.value)
 const rightClosed = computed(() => !showRefs.value && showMapInspector.value && detailClosed.value)
 const inspectorCollapsed = computed(() => showMapInspector.value && detailClosed.value)
@@ -342,20 +334,23 @@ const rightWidth = computed(() => {
     // loreWidths 已按 map 视图预算计算（此时 detailClosed 视作 false）
     return widths.value.detail || clampWidth('detail', store.state.ui.widths.detail)
   }
-  if (refsAsOverlay.value) return 0
+  if (refsStacked.value) return 0
   const cap = clampWidth('detail', store.state.ui.widths.detail)
-  const budget = containerWidth.value - widths.value.nav - widths.value.list - 48 - MAIN_MIN
-  return Math.max(LORE_PANE.detail.min, Math.min(cap, budget))
+  return Math.min(cap, columnLimit.value)
 })
 
 const shellStyle = computed<Record<string, string>>(() => ({
+  '--rl-divider-w': DIVIDER_W + 'px',
+  '--rl-host-footer-height': footer.value.height + 'px',
+  '--rl-footer-end': footer.value.end + 'px',
+  '--rl-footer-below': footer.value.below + 'px',
+  '--rl-detail-bottom': footer.value.detailBottom + 'px',
   '--rl-nav-w': `${widths.value.nav}px`,
-  '--rl-list-w': `${widths.value.list}px`,
   '--rl-detail-w': `${rightWidth.value}px`,
 }))
 
 const mainPanel = computed<Component>(() => {
-  if (view.value === 'detail') return detailViewPanel.comp
+  if (view.value === 'orbit') return OrbitView
   if (view.value === 'map') return mapViewPanel.comp
   return writePanel.comp
 })
@@ -364,25 +359,25 @@ const mainPanel = computed<Component>(() => {
  * 窄档抽屉
  * ========================================================================== */
 
-type DrawerKind = 'nav' | 'list' | null
+type DrawerKind = 'nav' | null
 const drawer = ref<DrawerKind>(null)
 
+const navOpen = computed(() => !focused.value && (narrow.value ? drawer.value === 'nav' : !navClosed.value))
+function toggleNav(): void {
+  if (navOpen.value) onNavCollapse()
+  else openNav()
+}
+
+watch(focused, value => { if (value) closeDrawer() })
+
 function openNav(): void {
+  focused.value = false
   if (!store) return
   if (narrow.value) {
     drawer.value = 'nav'
     return
   }
   if (store.state.ui.navClosed) store.setPaneClosed('nav', false)
-}
-
-function openList(): void {
-  if (!store) return
-  if (narrow.value) {
-    if (view.value === 'detail') drawer.value = 'list'
-    return
-  }
-  if (store.state.ui.listClosed) store.setPaneClosed('list', false)
 }
 
 function closeDrawer(): void {
@@ -398,15 +393,6 @@ function onNavCollapse(): void {
   store.setPaneClosed('nav', true)
 }
 
-function onListCollapse(): void {
-  if (!store) return
-  if (narrow.value) {
-    drawer.value = null
-    return
-  }
-  store.setPaneClosed('list', true)
-}
-
 function onNavPick(): void {
   if (narrow.value) drawer.value = null
 }
@@ -416,7 +402,7 @@ function setPaneClosed(pane: LorePaneKey, closed: boolean): void {
 }
 
 /* ============================================================================
- * 三视图切换：滚动位置记忆 / 恢复
+ * 视图切换：滚动位置记忆 / 恢复
  * ========================================================================== */
 
 interface ScrollStamp {
@@ -437,6 +423,8 @@ function currentViewKey(viewMode: LoreViewMode = view.value): string {
 function onStageScroll(e: Event): void {
   const target = e.target
   if (!(target instanceof HTMLElement)) return
+  // 大纲按顶部条目恢复，不能再用旧的像素值覆盖。
+  if (view.value !== 'map') return
   const overflowY = target.scrollHeight - target.clientHeight
   const overflowX = target.scrollWidth - target.clientWidth
   if (overflowY <= 1 && overflowX <= 1) return
@@ -508,30 +496,20 @@ watch(
   () => store?.state.revealTick ?? 0,
   () => {
     revealSeq += 1
-    // 阅读视图没有滚动到条目的消费者：在 detail 期间的 reveal 视为已消费，
-    // 避免之后手动切回大纲/导图时被误判为「待处理定位」而覆盖滚动位置记忆。
-    // 跨视图定位请求（如详情页「在条目中定位」）会先改 view 再递增 tick，此时 view 已是目标视图，不会被误消费。
-    if (store && store.state.view === 'detail') markRevealConsumed(store)
+    if (host) host.resume.value = null
+    cancelPendingRestore()
   },
   { flush: 'sync' }
 )
 
-function handleViewChanged(next: LoreViewMode): void {
+function handleViewChanged(): void {
   if (!store) return
   store.closeAllOverlays()
   drawer.value = null
-  if (next !== 'detail') return
-  // 切到阅读视图且没有当前条目：延迟补选首个根条目（保持“保留当前条目”，避免空详情）
-  nextTick(() => {
-    if (!store || store.state.view !== 'detail') return
-    const s = store.state
-    if (s.activeUid || !s.activeDocPath) return
-    const root = s.activeIndex?.roots[0] ?? s.activeDoc?.nodes[0] ?? null
-    if (root) store.selectNode(s.activeDocPath, root.uid, { reveal: false, recordHistory: false })
-  })
 }
 
 function scheduleRestoreAfterChange(revealAtChange: number): void {
+  if (view.value !== 'map') return
   const token = ++restoreToken
   nextTick(() => {
     nextTick(() => {
@@ -547,7 +525,7 @@ watch(
   (next, prev) => {
     if (!store || next === prev) return
     const revealAtChange = revealSeq
-    handleViewChanged(next)
+    handleViewChanged()
     scheduleRestoreAfterChange(revealAtChange)
   },
   { flush: 'sync' }
@@ -590,14 +568,12 @@ function paneStoredWidth(pane: LorePaneKey): number {
 function isPaneClosed(pane: LorePaneKey): boolean {
   if (!store) return false
   if (pane === 'nav') return store.state.ui.navClosed
-  if (pane === 'list') return store.state.ui.listClosed
   if (showRefs.value) return false
   return store.state.ui.detailClosed
 }
 
 function paneNow(pane: LorePaneKey): number {
   if (pane === 'nav') return navClosed.value ? paneStoredWidth('nav') : widths.value.nav
-  if (pane === 'list') return listClosed.value ? paneStoredWidth('list') : widths.value.list
   if (pane === 'detail') {
     return rightClosed.value ? paneStoredWidth('detail') : rightWidth.value || paneStoredWidth('detail')
   }
@@ -609,6 +585,7 @@ function paneMin(pane: LorePaneKey): number {
 }
 
 function paneMax(pane: LorePaneKey): number {
+  if (pane === 'detail' && showRefs.value) return columnLimit.value
   return LORE_PANE[pane].max
 }
 
@@ -616,8 +593,7 @@ function resizeBaseWidth(pane: LorePaneKey): number {
   if (pane === 'detail') {
     return rightClosed.value ? paneStoredWidth('detail') : rightWidth.value || paneStoredWidth('detail')
   }
-  if (pane === 'nav') return isPaneClosed('nav') ? paneStoredWidth('nav') : widths.value.nav
-  return isPaneClosed('list') ? paneStoredWidth('list') : widths.value.list
+  return isPaneClosed('nav') ? paneStoredWidth('nav') : widths.value.nav
 }
 
 function onDividerPointerDown(pane: LorePaneKey, e: PointerEvent): void {
@@ -656,10 +632,6 @@ function togglePaneCollapse(pane: LorePaneKey): void {
   if (!store) return
   if (pane === 'nav') {
     store.setPaneClosed('nav', !store.state.ui.navClosed)
-    return
-  }
-  if (pane === 'list') {
-    store.setPaneClosed('list', !store.state.ui.listClosed)
     return
   }
   if (showRefs.value) {
@@ -714,27 +686,34 @@ function hasOpenOverlay(): boolean {
 }
 
 /**
- * 全局按键（window 捕获阶段，确保先于 DetailView 等的 Esc 返回逻辑）：
+ * 当前工作台按键：
  * - `Alt+←/→`：非编辑焦点时后退 / 前进；
  * - `Esc`：浮层打开时交给各浮层的 FloatingLayer 处理（其内部按 z-index 仅最上层响应并关闭：
  *   contextMenu 1000 → peek 990；linkPicker 1020；tagPanel / relationPanel 1010，满足契约 3.4 顺序）；
- *   无浮层且窄档抽屉打开时关闭抽屉（NavPane 搜索框有内容时让搜索框先清除筛选）；
- *   无浮层且无抽屉时不处理（由 DetailView 等自行处理 Esc 返回）。
+ *   无浮层且窄档抽屉打开时关闭抽屉（NavPane 搜索框有内容时让搜索框先清除筛选）。
  */
-function onWindowKeydown(e: KeyboardEvent): void {
-  if (e.isComposing || e.keyCode === 229) return
+function onShellKeydown(e: KeyboardEvent): void {
+  if (e.isComposing || e.keyCode === 229 || !shellEl.value?.contains(e.target as Node)) return
   if (e.defaultPrevented) return
   if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
     if (isEditableTarget(e.target)) return
     if (!store) return
     e.preventDefault()
-    if (e.key === 'ArrowLeft') store.goBack()
+    if (e.key === 'ArrowLeft' && branch.value) host?.leaveBranch()
+    else if (e.key === 'ArrowLeft') store.goBack()
     else store.goForward()
     return
   }
   if (e.key === 'Escape' && !e.altKey && !e.ctrlKey && !e.metaKey) {
-    if (hasOpenOverlay()) return
-    if (!drawer.value) return
+    if (hasOpenOverlay() || (e.target as Element)?.closest?.('.rl-tm-input')) return
+    if (!drawer.value) {
+      if (showRefs.value && refsStacked.value) store?.setLinksOpen(false)
+      else if (branch.value) host?.leaveBranch()
+      else if (focused.value) focused.value = false
+      else return
+      e.preventDefault()
+      return
+    }
     const el = e.target as HTMLElement | null
     const inNavSearch = !!el?.closest?.('.rl-nav-pane__search-input')
     // 搜索框有内容时让 NavPane 自己处理（清除筛选并聚焦回输入框）
@@ -800,10 +779,6 @@ function closeLinkPicker(): void {
   store?.closeLinkPicker()
 }
 
-function closeContextMenu(): void {
-  store?.closeContextMenu()
-}
-
 function closePeek(): void {
   store?.closePeek()
 }
@@ -821,70 +796,72 @@ function movePeek(x: number, y: number): void {
 }
 
 /* ============================================================================
- * 底部快捷键提示
+ * 底部路径和快捷键
  * ========================================================================== */
 
-interface ShortcutHint {
-  keys: string[]
-  label: string
-}
-
-const shortcutHints = computed<ShortcutHint[]>(() => {
-  const nav: ShortcutHint = { keys: ['Alt', '←/→'], label: '前进 / 后退' }
-  if (view.value === 'write') {
-    return [
-      { keys: ['Enter'], label: '拆分 / 新建' },
-      { keys: ['Tab'], label: '降级' },
-      { keys: ['Shift', 'Tab'], label: '升级' },
-      { keys: ['Alt', '↑/↓'], label: '移动' },
-      nav,
-    ]
-  }
-  if (view.value === 'detail') {
-    return [{ keys: ['Esc'], label: '返回' }, nav]
-  }
-  return [
-    { keys: ['滚轮'], label: '缩放' },
-    { keys: ['拖动'], label: '平移' },
-    { keys: ['双击'], label: '编辑卡片' },
-    nav,
-  ]
+const crumbs = computed(() => {
+  const path = store?.state.activePath ?? []
+  return path.slice(-4).map(n => ({ uid: n.uid, label: n.text || '未命名' }))
 })
+const keyHints = computed(() => view.value === 'write'
+  ? 'Enter 拆分 / 新建 · Shift+Enter 批注 · Alt+Enter 换行 · 空行退格删除 · Tab 降级 · Shift+Tab 升级 · Alt+↑/↓ 移动 · [[ 双链'
+  : view.value === 'orbit'
+    ? '拖动画布旋转 · 拖动节点定位 · 双击聚焦 · Shift + 单击两点寻路 · Esc 返回 · ? 操作指南'
+    : '双击编辑 · Ctrl+Enter 完成 · 滚轮缩放 · 拖动画布平移 · Esc 取消')
+
+function showKeys() { new Notice(keyHints.value, 8000) }
 
 /* ============================================================================
  * 生命周期与尺寸观察
  * ========================================================================== */
 
+// 测量实际列边界，不假设主栏一直延伸到窗口右侧。
+let barEl: Element | null = null
+let profileEl: Element | null = null
 function measureContainer(): void {
   const el = shellEl.value
-  let w = el?.clientWidth ?? 0
-  if (!w && typeof window !== 'undefined') w = window.innerWidth
-  if (w > 0) containerWidth.value = w
+  if (!el) return
+  if (el.clientWidth > 0) containerWidth.value = el.clientWidth
+  if (!mainEl.value || !el.clientWidth) return
+  const view = el.getBoundingClientRect()
+  footer.value = footerLayout(view, mainEl.value.getBoundingClientRect(),
+    barEl?.getBoundingClientRect(), profileEl?.getBoundingClientRect(), focused.value)
 }
 
-function onWindowResize(): void {
+function observeHost() {
+  const doc = shellEl.value?.ownerDocument
+  if (!doc) return
+  const bar = doc.querySelector('.status-bar')
+  const profile = doc.querySelector('.workspace-sidedock-vault-profile')
+  if (barEl && barEl !== bar) resizeObserver?.unobserve(barEl)
+  if (profileEl && profileEl !== profile) resizeObserver?.unobserve(profileEl)
+  barEl = bar
+  profileEl = profile
+  if (bar) resizeObserver?.observe(bar)
+  if (profile) resizeObserver?.observe(profile)
   measureContainer()
 }
+
+watch(mainEl, (el, prev) => {
+  if (prev) resizeObserver?.unobserve(prev)
+  if (el) resizeObserver?.observe(el)
+  measureContainer()
+}, { flush: 'post' })
+watch(focused, measureContainer, { flush: 'post' })
 
 onMounted(() => {
-  measureContainer()
   if (typeof ResizeObserver !== 'undefined' && shellEl.value) {
-    try {
-      resizeObserver = new ResizeObserver((entries) => {
-        const entry = entries[0]
-        const w = entry?.contentRect.width || shellEl.value?.clientWidth || 0
-        if (w > 0) containerWidth.value = w
-      })
-      resizeObserver.observe(shellEl.value)
-    } catch {
-      resizeObserver = null
-    }
+    resizeObserver = new ResizeObserver(measureContainer)
+    resizeObserver.observe(shellEl.value)
+    if (mainEl.value) resizeObserver.observe(mainEl.value)
   }
-  window.addEventListener('resize', onWindowResize, { passive: true })
-  window.addEventListener('keydown', onWindowKeydown, true)
+  observeHost()
+  host?.app.workspace.on?.('layout-change', observeHost)
+  window.addEventListener('resize', measureContainer, { passive: true })
 })
 
 onBeforeUnmount(() => {
+  host?.app.workspace.off?.('layout-change', observeHost)
   dividerCleanup?.()
   dividerCleanup = null
   cancelPendingRestore()
@@ -896,8 +873,7 @@ onBeforeUnmount(() => {
     }
     resizeObserver = null
   }
-  window.removeEventListener('resize', onWindowResize)
-  window.removeEventListener('keydown', onWindowKeydown, true)
+  window.removeEventListener('resize', measureContainer)
 })
 </script>
 
@@ -905,7 +881,9 @@ onBeforeUnmount(() => {
   <div
     ref="shellEl"
     class="rl-root rl-shell"
-    :class="{ 'is-narrow': narrow, 'is-loading': status === 'loading' || status === 'idle' }"
+    @keydown="onShellKeydown"
+    @mouseover="host?.preview($event)"
+    :class="{ 'is-focused': focused, 'is-narrow': narrow, 'is-loading': status === 'loading' || status === 'idle' }"
     :data-view="view"
     :data-status="status"
     :style="shellStyle"
@@ -957,14 +935,23 @@ onBeforeUnmount(() => {
 
     <!-- ========== 就绪 ========== -->
     <template v-else>
-      <HeaderBar @open-nav="openNav" @open-list="openList" />
+      <HeaderBar :nav-open="navOpen" @toggle-nav="toggleNav" />
+
+      <nav v-if="branchNode" class="rl-branch" v-label="'当前分支'">
+        <button type="button" @click="host?.leaveBranch()" v-label="'返回上一级分支'">← 返回</button>
+        <button type="button" @click="host?.leaveBranch(true)">全部条目</button>
+        <span aria-hidden="true">›</span>
+        <strong :aria-description="branchNode.text">{{ branchNode.text || '未命名条目' }}</strong>
+        <span v-if="store.state.searchQuery">搜索全部</span>
+        <span v-else>{{ store.state.activeIndex?.children.get(branchNode.uid)?.length ?? 0 }} 个子项</span>
+      </nav>
 
       <!-- 状态横幅 -->
       <div
         v-if="conflict || saveError || errorBanner || warningCount"
         class="rl-banners"
         role="region"
-        aria-label="状态提示"
+        v-label="'状态提示'"
       >
         <div v-if="conflict" class="rl-banner is-warn" role="alert">
           <span class="rl-banner__text">
@@ -1000,29 +987,9 @@ onBeforeUnmount(() => {
 
       <!-- 列矩阵 -->
       <div class="rl-body">
-        <!-- 宽档：左目录 -->
-        <template v-if="!narrow">
-          <aside class="rl-nav" :class="{ 'is-collapsed': navClosed }" data-pane="nav" aria-label="设定目录列">
-            <button
-              v-if="navClosed"
-              type="button"
-              class="rl-rail"
-              title="展开设定目录"
-              aria-label="展开设定目录"
-              @click="setPaneClosed('nav', false)"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M3.5 7.2V6.1c0-.9.7-1.6 1.6-1.6h4l1.8 2h8c.9 0 1.6.7 1.6 1.6v9.7c0 .9-.7 1.6-1.6 1.6H5.1c-.9 0-1.6-.7-1.6-1.6V7.2Z"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.6"
-                  stroke-linejoin="round"
-                />
-              </svg>
-              <span>世界设定</span>
-            </button>
-            <NavPane v-else @collapse="onNavCollapse" />
+        <template v-if="!narrow && navOpen">
+          <aside class="rl-nav" data-pane="nav" v-label="'设定目录列'">
+            <NavPane @collapse="onNavCollapse" />
           </aside>
           <div
             class="rl-divider"
@@ -1030,7 +997,7 @@ onBeforeUnmount(() => {
             aria-orientation="vertical"
             tabindex="0"
             data-pane="nav"
-            aria-label="调整目录列宽度（方向键 ±10，Shift ±40，Home 复位，Enter 收起 / 展开）"
+            v-label="'调整目录列宽度（方向键 ±10，Shift ±40，Home 复位，Enter 收起 / 展开）'"
             :aria-valuenow="paneNow('nav')"
             :aria-valuemin="paneMin('nav')"
             :aria-valuemax="paneMax('nav')"
@@ -1041,70 +1008,10 @@ onBeforeUnmount(() => {
           >
             <span class="rl-divider__grip" aria-hidden="true" />
           </div>
-
-          <!-- 宽档：同级条目列（仅阅读视图） -->
-          <template v-if="view === 'detail'">
-            <aside class="rl-list" :class="{ 'is-collapsed': listClosed }" data-pane="list" aria-label="同级条目列">
-              <button
-                v-if="listClosed"
-                type="button"
-                class="rl-rail"
-                title="展开同级条目"
-                aria-label="展开同级条目"
-                @click="setPaneClosed('list', false)"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                </svg>
-                <span>同级条目</span>
-              </button>
-              <component v-else :is="detailListPanel.comp" @collapse="onListCollapse" />
-            </aside>
-            <div
-              class="rl-divider"
-              role="separator"
-              aria-orientation="vertical"
-              tabindex="0"
-              data-pane="list"
-              aria-label="调整同级条目列宽度（方向键 ±10，Shift ±40，Home 复位，Enter 收起 / 展开）"
-              :aria-valuenow="paneNow('list')"
-              :aria-valuemin="paneMin('list')"
-              :aria-valuemax="paneMax('list')"
-              :class="{ 'is-dragging': draggingPane === 'list', 'is-closed': listClosed }"
-              @pointerdown="onDividerPointerDown('list', $event)"
-              @dblclick="onDividerDblClick('list')"
-              @keydown="onDividerKeydown('list', $event)"
-            >
-              <span class="rl-divider__grip" aria-hidden="true" />
-            </div>
-          </template>
         </template>
 
-        <!-- 窄档：常驻 40px 细轨 -->
-        <aside v-else class="rl-narrow-rail" aria-label="目录入口">
-          <button
-            type="button"
-            class="rl-rail rl-rail--narrow"
-            :aria-expanded="drawer === 'nav'"
-            title="打开设定目录"
-            aria-label="打开设定目录"
-            @click="openNav"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M3.5 7.2V6.1c0-.9.7-1.6 1.6-1.6h4l1.8 2h8c.9 0 1.6.7 1.6 1.6v9.7c0 .9-.7 1.6-1.6 1.6H5.1c-.9 0-1.6-.7-1.6-1.6V7.2Z"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.6"
-                stroke-linejoin="round"
-              />
-            </svg>
-            <span>世界设定</span>
-          </button>
-        </aside>
-
         <!-- 主区 -->
-        <main class="rl-main" data-pane="main">
+        <main ref="mainEl" class="rl-main" data-pane="main">
           <div ref="stageEl" class="rl-main__stage" @scroll.capture="onStageScroll">
             <!-- 空状态 -->
             <div v-if="isEmptyWorkspace" class="rl-empty" role="status">
@@ -1130,7 +1037,7 @@ onBeforeUnmount(() => {
                     :key="doc.docPath"
                     type="button"
                     class="rl-btn"
-                    :title="doc.docPath"
+                    :aria-description="doc.docPath"
                     @click="openDoc(doc.docPath)"
                   >{{ doc.title }}</button>
                 </div>
@@ -1141,41 +1048,37 @@ onBeforeUnmount(() => {
             <component v-else :is="mainPanel" :key="view" />
           </div>
 
-          <!-- 链接与引用：窄档 / 非编写视图的中等宽度下覆盖在主区右侧 -->
-          <div
-            v-if="showRefs && refsAsOverlay"
-            class="rl-refs-host is-overlay"
-            role="region"
-            aria-label="链接与引用"
-          >
-            <component :is="refsPanel.comp" />
+          <!-- 空间不足时保留上方工具栏，引用面板独立滚动 -->
+          <div v-if="showRefs && refsStacked" class="rl-refs-host is-stacked">
+            <component :is="refsPanel.comp" stacked />
           </div>
 
-          <!-- 底部快捷键提示 -->
-          <footer class="rl-foot" aria-label="快捷键提示">
-            <span class="rl-foot__brand">空想书典 · 设定</span>
-            <span class="rl-foot__hints">
-              <span v-for="(hint, i) in shortcutHints" :key="i" class="rl-foot__hint">
-                <kbd v-for="k in hint.keys" :key="k" class="rl-foot__kbd">{{ k }}</kbd>
-                <span>{{ hint.label }}</span>
-              </span>
-            </span>
-            <span v-if="warningCount" class="rl-foot__warn" :title="warnings.join('\n')">
-              {{ warningCount }} 条解析告警
-            </span>
+          <footer v-if="!focused" class="rl-foot" :class="{ 'is-compact': footer.compact }" v-label="'位置与保存状态'">
+            <nav class="rl-foot-path" v-label="'当前条目路径'">
+              <template v-for="(crumb, i) in crumbs" :key="crumb.uid">
+                <span v-if="i" aria-hidden="true">›</span>
+                <button v-if="i < crumbs.length - 1 && activeDocPath" type="button"
+                  :aria-description="crumb.label" @click="store.selectNode(activeDocPath, crumb.uid)">{{ crumb.label }}</button>
+                <span v-else class="rl-foot-current" :aria-description="crumb.label">{{ crumb.label }}</span>
+              </template>
+            </nav>
+            <span v-if="store.state.activeDoc" class="rl-foot-count">{{ store.state.activeDoc.stats.total }} 条目</span>
+            <span v-if="saveError || conflict" class="rl-foot-error">未保存</span>
+            <span v-else-if="store.state.saving || store.state.pendingWriteCount">保存中…</span>
+            <button v-if="store.state.activeDoc" class="rl-foot-keys" type="button" @click="showKeys">快捷键</button>
           </footer>
         </main>
 
         <!-- 宽档：右侧列（链接与引用 / 导图摘要降级） -->
-        <template v-if="!narrow">
-          <template v-if="showRefs && !refsAsOverlay">
+        <template v-if="!refsStacked">
+          <template v-if="showRefs">
             <div
               class="rl-divider rl-divider--refs"
               role="separator"
               aria-orientation="vertical"
               tabindex="0"
               data-pane="detail"
-              aria-label="调整链接与引用列宽度（方向键 ±10，Shift ±40，Home 复位，Enter 关闭）"
+              v-label="'调整链接与引用列宽度（方向键 ±10，Shift ±40，Home 复位，Enter 关闭）'"
               :aria-valuenow="paneNow('detail')"
               :aria-valuemin="paneMin('detail')"
               :aria-valuemax="paneMax('detail')"
@@ -1186,19 +1089,18 @@ onBeforeUnmount(() => {
             >
               <span class="rl-divider__grip" aria-hidden="true" />
             </div>
-            <aside class="rl-detail rl-refs-host" data-pane="refs" aria-label="链接与引用列">
+            <aside class="rl-detail rl-refs-host" data-pane="refs" v-label="'链接与引用列'">
               <component :is="refsPanel.comp" />
             </aside>
           </template>
 
-          <template v-else-if="showMapInspector">
+          <template v-else-if="showMapInspector && !narrow">
             <template v-if="inspectorCollapsed">
-              <aside class="rl-detail is-collapsed" data-pane="detail" aria-label="条目摘要细轨">
+              <aside class="rl-detail is-collapsed" data-pane="detail" v-label="'条目摘要细轨'">
                 <button
                   type="button"
                   class="rl-rail"
-                  title="展开条目摘要"
-                  aria-label="展开条目摘要"
+                  v-label="'展开条目摘要'"
                   @click="setPaneClosed('detail', false)"
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
@@ -1222,7 +1124,7 @@ onBeforeUnmount(() => {
                 aria-orientation="vertical"
                 tabindex="0"
                 data-pane="detail"
-                aria-label="调整条目摘要列宽度（方向键 ±10，Shift ±40，Home 复位，Enter 收起）"
+                v-label="'调整条目摘要列宽度（方向键 ±10，Shift ±40，Home 复位，Enter 收起）'"
                 :aria-valuenow="paneNow('detail')"
                 :aria-valuemin="paneMin('detail')"
                 :aria-valuemax="paneMax('detail')"
@@ -1233,44 +1135,20 @@ onBeforeUnmount(() => {
               >
                 <span class="rl-divider__grip" aria-hidden="true" />
               </div>
-              <aside class="rl-detail rl-detail--inspector" data-pane="detail" aria-label="条目摘要列">
+              <aside class="rl-detail rl-detail--inspector" data-pane="detail" v-label="'条目摘要列'">
                 <component :is="inspectorPanel.comp" />
               </aside>
             </template>
           </template>
         </template>
 
-        <!-- 窄档抽屉：目录 / 同级条目 -->
+        <!-- 窄档抽屉：目录 -->
         <Transition name="rl-drawer">
           <div v-if="narrow && drawer === 'nav'" class="rl-drawer-host">
-            <aside class="rl-drawer rl-drawer--nav rl-nav" data-pane="nav" role="dialog" aria-modal="true" aria-label="设定目录">
+            <aside class="rl-drawer rl-drawer--nav rl-nav" data-pane="nav" role="dialog" aria-modal="true" v-label="'设定目录'">
               <NavPane @collapse="closeDrawer" @pick="onNavPick" />
             </aside>
-            <button type="button" class="rl-scrim" aria-label="关闭设定目录" tabindex="-1" @click="closeDrawer" />
-          </div>
-        </Transition>
-        <Transition name="rl-drawer">
-          <div v-if="narrow && drawer === 'list' && view === 'detail'" class="rl-drawer-host">
-            <aside class="rl-drawer rl-drawer--list rl-list" data-pane="list" role="dialog" aria-modal="true" aria-label="同级条目">
-              <div class="rl-drawer__bar">
-                <span>同级条目</span>
-                <button
-                  type="button"
-                  class="rl-drawer__close"
-                  title="关闭同级条目"
-                  aria-label="关闭同级条目"
-                  @click="closeDrawer"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" />
-                  </svg>
-                </button>
-              </div>
-              <div class="rl-drawer__panel">
-                <component :is="detailListPanel.comp" @collapse="onListCollapse" />
-              </div>
-            </aside>
-            <button type="button" class="rl-scrim" aria-label="关闭同级条目" tabindex="-1" @click="closeDrawer" />
+            <button type="button" class="rl-scrim" v-label="'关闭设定目录'" tabindex="-1" @click="closeDrawer" />
           </div>
         </Transition>
       </div>
@@ -1291,8 +1169,8 @@ onBeforeUnmount(() => {
         @move="moveTagPanel"
         @close="closeTagPanel"
       >
-        <div class="rl-overlay-fallback" role="dialog" aria-label="标签与权重">
-          <strong>标签与权重</strong>
+        <div class="rl-overlay-fallback" role="dialog" v-label="'编辑标签'">
+          <strong>编辑标签</strong>
           <p>标签面板组件尚未接入（约定路径 <code>TagPanel.vue</code>）。</p>
           <button type="button" class="rl-btn" @click="closeTagPanel">关闭</button>
         </div>
@@ -1313,7 +1191,7 @@ onBeforeUnmount(() => {
         @move="moveRelationPanel"
         @close="closeRelationPanel"
       >
-        <div class="rl-overlay-fallback" role="dialog" aria-label="关联关系">
+        <div class="rl-overlay-fallback" role="dialog" v-label="'关联关系'">
           <strong>关联关系</strong>
           <p>关系面板组件尚未接入（约定路径 <code>RelationPanel.vue</code>）。</p>
           <button type="button" class="rl-btn" @click="closeRelationPanel">关闭</button>
@@ -1333,32 +1211,14 @@ onBeforeUnmount(() => {
         :z-index="1020"
         @close="closeLinkPicker"
       >
-        <div class="rl-overlay-fallback" role="dialog" aria-label="链接选择器">
+        <div class="rl-overlay-fallback" role="dialog" v-label="'链接选择器'">
           <strong>链接选择器</strong>
           <p>链接选择器组件尚未接入（约定路径 <code>LinkPicker.vue</code>）。</p>
           <button type="button" class="rl-btn" @click="closeLinkPicker">关闭</button>
         </div>
       </FloatingLayer>
 
-      <component :is="contextMenuSlot.comp" v-if="contextMenuSlot.present" />
-      <FloatingLayer
-        v-else-if="overlays.contextMenu"
-        class="rl-overlay-fallback-host"
-        :x="overlays.contextMenu.x"
-        :y="overlays.contextMenu.y"
-        :width="236"
-        :close-on-outside="true"
-        :close-on-esc="true"
-        layer-key="contextMenu"
-        :z-index="1000"
-        @close="closeContextMenu"
-      >
-        <div class="rl-overlay-fallback" role="dialog" aria-label="节点操作">
-          <strong>节点操作</strong>
-          <p>右键菜单组件尚未接入（约定路径 <code>ContextMenu.vue</code>）；目录节点的右键菜单内置了最小操作集。</p>
-          <button type="button" class="rl-btn" @click="closeContextMenu">关闭</button>
-        </div>
-      </FloatingLayer>
+      <ContextMenu ref="contextMenu" @navigate="onNavPick" />
 
       <component :is="peekPanelSlot.comp" v-if="peekPanelSlot.present" />
       <FloatingLayer
@@ -1375,7 +1235,7 @@ onBeforeUnmount(() => {
         @move="movePeek"
         @close="closePeek"
       >
-        <div class="rl-overlay-fallback" role="dialog" aria-label="侧边查看">
+        <div class="rl-overlay-fallback" role="dialog" v-label="'侧边查看'">
           <strong>侧边查看</strong>
           <p>Peek 预览组件尚未接入（约定路径 <code>PeekPanel.vue</code>）。</p>
           <button type="button" class="rl-btn" @click="closePeek">关闭</button>
@@ -1391,6 +1251,7 @@ onBeforeUnmount(() => {
  * ========================================================================== */
 
 .rl-shell {
+  container: rl-shell / inline-size;
   position: relative;
   display: flex;
   flex: 1 1 auto;
@@ -1402,8 +1263,25 @@ onBeforeUnmount(() => {
   overflow: hidden;
   color: var(--rl-text, var(--text-normal, #222222));
   background: var(--rl-bg, var(--background-primary, #ffffff));
-  font-family: var(--rl-font, var(--font-text, system-ui, sans-serif));
+  font-family: var(--rl-font-ui);
 }
+
+.rl-branch {
+  display: flex; gap: 9px; padding: 5px 14px; align-items: center; flex: none;
+  background: var(--rl-accent-wash); color: var(--rl-ink-muted); font-size: var(--rl-fs-xs);
+  border-bottom: 1px solid var(--rl-hairline); white-space: nowrap;
+}
+.rl-branch button { border: none; color: var(--text-accent); padding: 2px 5px; height: auto; background: none; box-shadow: none }
+.rl-branch button:hover { background: var(--rl-bg-hover) }
+.rl-branch strong { min-width: 0; text-overflow: ellipsis; overflow: hidden; margin-right: auto; color: var(--rl-ink) }
+.rl-shell.is-focused {
+  --rl-line-width: var(--file-line-width, 800px);
+  --rl-writing-leading: 1.85;
+}
+.rl-shell.is-focused :deep(.rl-write-toolbar) { display: none }
+.rl-shell.is-focused :deep(.rl-write__scroll) { padding-top: 30px }
+.rl-shell.is-focused :deep(.rl-row:not(.is-active, :focus-within, :hover) .rl-row__chips) { opacity: 0 }
+.rl-shell.is-focused :deep(.rl-write__inner) { padding-bottom: 22vh }
 
 .rl-shell *,
 .rl-shell *::before,
@@ -1536,6 +1414,7 @@ onBeforeUnmount(() => {
  * ========================================================================== */
 
 .rl-body {
+  margin-bottom: var(--rl-footer-below, 0px);
   position: relative;
   display: flex;
   flex: 1 1 auto;
@@ -1564,28 +1443,11 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
-/* ------------------------------ 同级条目列 ------------------------------ */
-
-.rl-list {
-  flex: 0 0 var(--rl-list-w, 300px);
-  width: var(--rl-list-w, 300px);
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--rl-bg-secondary, var(--background-secondary, var(--background-primary)));
-}
-
-.rl-list > :deep(*) {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-}
-
 /* ------------------------------ 右列（引用 / 摘要降级） ------------------------------ */
 
 .rl-detail {
+  padding-bottom: var(--rl-detail-bottom, 0px);
+  box-sizing: border-box;
   flex: 0 0 var(--rl-detail-w, 348px);
   width: var(--rl-detail-w, 348px);
   min-width: 0;
@@ -1641,26 +1503,13 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.rl-narrow-rail {
-  flex: 0 0 40px;
-  width: 40px;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border-right: 1px solid var(--rl-border, var(--divider-color, var(--background-modifier-border)));
-  background: var(--rl-bg-secondary, var(--background-secondary, var(--background-primary)));
-}
-
-.rl-rail--narrow {
-  letter-spacing: 0.22em;
-}
-
-/* ------------------------------ 分隔条（16px 拖拽区 + 视觉 1px 线） ------------------------------ */
+/* ------------------------------ 分隔条（分隔线与拖拽热区分离） ------------------------------ */
 
 .rl-divider {
   position: relative;
-  flex: 0 0 16px;
-  width: 16px;
+  flex: 0 0 var(--rl-divider-w);
+  width: var(--rl-divider-w);
+  z-index: 3;
   min-height: 0;
   background: transparent;
   cursor: col-resize;
@@ -1668,6 +1517,12 @@ onBeforeUnmount(() => {
   outline: none;
 }
 
+/* 向右覆盖内边距，给左侧列的滚动条留出完整的操作区。 */
+.rl-divider::after {
+  content: '';
+  position: absolute;
+  inset: 0 -7px 0 0;
+}
 .rl-divider::before {
   content: '';
   position: absolute;
@@ -1699,6 +1554,7 @@ onBeforeUnmount(() => {
   transition: opacity 0.14s ease, background-color 0.14s ease;
 }
 
+.rl-divider:focus-visible::before,
 .rl-divider:hover::before,
 .rl-divider.is-dragging::before {
   background: var(--rl-accent, var(--interactive-accent));
@@ -1749,98 +1605,45 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
-/* 引用面板覆盖态（窄档 / 非编写视图中等宽度） */
-.rl-refs-host.is-overlay {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  bottom: 40px;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  width: min(340px, calc(100% - 16px));
-  overflow: hidden;
-  border: 1px solid var(--rl-border-strong, var(--background-modifier-border-hover, var(--divider-color)));
-  border-radius: var(--rl-radius-l, 12px);
-  background: var(--rl-bg, var(--background-primary));
-  box-shadow: var(--rl-shadow-l, 0 12px 32px rgba(0, 0, 0, 0.28));
-}
-
-.rl-refs-host.is-overlay > :deep(*) {
-  flex: 1 1 auto;
-  min-width: 0;
+.rl-refs-host.is-stacked {
+  flex: 0 0 42%;
   min-height: 0;
+  overflow: hidden;
+  border-top: 1px solid var(--rl-border);
 }
+.rl-refs-host :deep(.rl-refs) { height: 100% }
 
-.rl-refs-host :deep(.rl-refs) {
-  height: 100%;
-}
-
-.rl-refs-host.is-overlay :deep(.rl-refs) {
-  border-left: 0;
-}
-
-/* ------------------------------ 底部快捷键提示 ------------------------------ */
+/* ------------------------------ 底部路径和快捷键 ------------------------------ */
 
 .rl-foot {
-  flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 5px 14px;
-  border-top: 1px solid var(--rl-border, var(--divider-color, var(--background-modifier-border)));
-  background: var(--rl-bg-secondary, var(--background-secondary, var(--background-primary)));
-  color: var(--rl-text-faint, var(--text-faint, #999999));
-  font-size: 10.5px;
-  line-height: 1.6;
+  flex: none;
+  gap: 12px;
+  height: var(--rl-footer-height);
+  box-sizing: border-box;
+  padding: 0 calc(12px + var(--rl-footer-end, 0px)) 0 12px;
+  border-top: 1px solid var(--rl-hairline);
+  background: var(--rl-paper);
+  color: var(--rl-ink-muted);
+  font: var(--rl-fs-xs)/1.5 var(--rl-font-ui);
   white-space: nowrap;
 }
-
-.rl-foot__brand {
-  flex: none;
-  color: var(--rl-text-muted, var(--text-muted, #666666));
-  font-weight: 600;
-  letter-spacing: 0.05em;
+.rl-foot-path { flex: 0 1 auto; display: flex; gap: 6px; align-items: center; min-width: 0; overflow: hidden }
+.rl-foot-path button, .rl-foot-current, .rl-foot-keys {
+  min-width: 0; height: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: none; padding: 0; color: inherit; background: transparent; box-shadow: none; font: inherit;
 }
-
-.rl-foot__hints {
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.rl-foot__hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex: none;
-}
-
-.rl-foot__kbd {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 4px;
-  border: 1px solid var(--rl-border, var(--divider-color, var(--background-modifier-border)));
-  border-bottom-width: 2px;
-  border-radius: 4px;
-  background: var(--rl-bg, var(--background-primary));
-  color: var(--rl-text-muted, var(--text-muted, #666666));
-  font-family: var(--rl-font-mono, var(--font-monospace, ui-monospace, monospace));
-  font-size: 9.5px;
-  line-height: 1.55;
-}
-
-.rl-foot__warn {
-  flex: none;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--rl-accent, var(--interactive-accent)) 13%, transparent);
-  color: var(--rl-text-muted, var(--text-muted, #666666));
-  font-size: 10px;
+.rl-foot-path button { display: block; max-width: 13em }
+.rl-foot-path button:hover, .rl-foot-keys:hover { color: var(--text-accent); text-decoration: underline }
+.rl-foot-current { color: var(--rl-text) }
+.rl-foot-error { color: var(--rl-danger) }
+.rl-foot-keys { cursor: pointer }
+.rl-foot.is-compact .rl-foot-keys { display: none }
+.rl-foot-path:empty { display: none }
+.rl-foot-path:not(:empty) + .rl-foot-count { padding-left: 12px; border-left: 1px solid var(--rl-border) }
+@container rl-shell (max-width: 490px) {
+  .rl-foot-keys { display: none }
 }
 
 /* ------------------------------ 窄档抽屉 ------------------------------ */
@@ -2222,29 +2025,8 @@ onBeforeUnmount(() => {
  * ========================================================================== */
 
 .rl-shell.is-narrow .rl-foot {
-  padding: 4px 10px;
+  padding: 0 calc(10px + var(--rl-footer-end, 0px)) 0 10px;
   gap: 6px;
-}
-
-.rl-shell.is-narrow .rl-foot__brand {
-  display: none;
-}
-
-.rl-shell.is-narrow .rl-foot__hints {
-  gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.rl-shell.is-narrow .rl-foot__hints::-webkit-scrollbar {
-  display: none;
-}
-
-.rl-shell.is-narrow .rl-refs-host.is-overlay {
-  top: 6px;
-  right: 6px;
-  bottom: 34px;
-  width: min(340px, calc(100% - 12px));
 }
 
 @media (prefers-reduced-motion: reduce) {

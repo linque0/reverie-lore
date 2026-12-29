@@ -20,12 +20,14 @@ import type {
 } from './types'
 
 /**
- * 将用户输入拆分为去重小写词元（空白分隔，单关键词等价子串匹配）。
+ * 普通搜索按空白分词。以 # 开头时按完整标签名匹配，保留名称中间的空格。
  */
 export function parseLoreQuery(raw: string): string[] {
   const seen = new Set<string>()
   const out: string[] = []
-  for (const part of String(raw || '').trim().toLowerCase().split(/\s+/)) {
+  const query = String(raw || '').trim().toLowerCase()
+  if (query.startsWith('#') && query.length > 1) return [query.replace(/\s+/g, ' ')]
+  for (const part of query.split(/\s+/)) {
     if (!part || seen.has(part)) continue
     seen.add(part)
     out.push(part)
@@ -41,7 +43,7 @@ export function matchLoreNode(
   tokens: readonly string[]
 ): { matched: boolean; textHit: boolean; matchedTags: string[]; score: number } {
   if (!node || !tokens.length) return { matched: false, textHit: false, matchedTags: [], score: 0 }
-  const textRaw = String(node.text || '')
+  const textRaw = node.annotation ? node.text + '\n' + node.annotation : String(node.text || '')
   const textLow = textRaw.toLowerCase()
   const tags = Array.isArray(node.tags) ? node.tags.map((t) => String(t || '')).filter(Boolean) : []
   const tagsLow = tags.map((t) => t.toLowerCase())
@@ -51,6 +53,13 @@ export function matchLoreNode(
   let score = 0
 
   for (const tok of tokens) {
+    if (tok.startsWith('#') && tok.length > 1) {
+      const index = tagsLow.indexOf(tok.slice(1))
+      if (index === -1) return { matched: false, textHit: false, matchedTags: [], score: 0 }
+      matchedTagSet.add(tags[index])
+      score += 70
+      continue
+    }
     const textIdx = textLow.indexOf(tok)
     const inText = textIdx !== -1
     let inTag = false

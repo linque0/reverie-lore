@@ -31,7 +31,8 @@ import {
   loreWidths,
   resetWidth,
 } from '../src/core/lore-layout'
-import { indexLoreTree } from '../src/core/tree'
+import { indexLoreTree, flattenAllRows } from '../src/core/tree'
+import { OutlineMetrics } from '../src/core/outline-window'
 import type { LoreImageRef, LoreNode } from '../src/core/types'
 
 function makeNode(
@@ -55,7 +56,6 @@ function makeNode(
     rawLevel: null,
     images: [],
     tags: [],
-    weight: null,
     kind: null,
     source: { lineStart: -1, lineEnd: -1, rawLines: [], blankBefore: 0, dirty: false },
     ...extra,
@@ -435,17 +435,15 @@ describe('nav-tree：两段式收起（loreNavCollapseIds）', () => {
   })
 })
 
-describe('lore-layout：三栏列宽算法', () => {
+describe('lore-layout：两视图列宽算法', () => {
   it('常量与默认值', () => {
     expect(LORE_PANE).toEqual({
       nav: { min: 180, max: 360, def: 220 },
-      list: { min: 240, max: 420, def: 300 },
       detail: { min: 280, max: 460, def: 348 },
     })
     expect(RAIL_W).toBe(40)
     expect(MAIN_MIN).toBe(480)
     expect(resetWidth('nav')).toBe(220)
-    expect(resetWidth('list')).toBe(300)
     expect(resetWidth('detail')).toBe(348)
   })
 
@@ -460,8 +458,6 @@ describe('lore-layout：三栏列宽算法', () => {
     expect(clampWidth('nav', undefined)).toBe(220)
     expect(clampWidth('nav', Number.NaN)).toBe(220)
     expect(clampWidth('nav', Number.POSITIVE_INFINITY)).toBe(220)
-    expect(clampWidth('list', 100)).toBe(240)
-    expect(clampWidth('list', 999)).toBe(420)
     expect(clampWidth('detail', 100)).toBe(280)
     expect(clampWidth('detail', 999)).toBe(460)
   })
@@ -471,7 +467,6 @@ describe('lore-layout：三栏列宽算法', () => {
     expect(keyboardDelta('nav', 'ArrowLeft')).toBe(-10)
     expect(keyboardDelta('nav', 'ArrowRight', true)).toBe(40)
     expect(keyboardDelta('nav', 'ArrowLeft', true)).toBe(-40)
-    expect(keyboardDelta('list', 'ArrowRight')).toBe(10)
     expect(keyboardDelta('detail', 'ArrowRight')).toBe(-10)
     expect(keyboardDelta('detail', 'ArrowLeft')).toBe(10)
     expect(keyboardDelta('detail', 'ArrowLeft', true)).toBe(40)
@@ -483,65 +478,40 @@ describe('lore-layout：三栏列宽算法', () => {
   it('窄档（≤1099）返回细轨常驻列', () => {
     expect(loreWidths({ view: 'write', innerWidth: 1099 })).toEqual({
       nav: 40,
-      list: 0,
-      detail: 0,
-      narrow: true,
-    })
-    expect(loreWidths({ view: 'detail', innerWidth: 800 })).toEqual({
-      nav: 40,
-      list: 0,
       detail: 0,
       narrow: true,
     })
     expect(loreWidths({ view: 'map', innerWidth: 1099 })).toEqual({
       nav: 40,
-      list: 0,
       detail: 0,
       narrow: true,
     })
   })
 
-  it('宽档三视图默认宽度与收起细轨', () => {
+  it('宽档两视图默认宽度与收起细轨', () => {
     expect(loreWidths({ view: 'write', innerWidth: 1440 })).toEqual({
       nav: 220,
-      list: 0,
-      detail: 0,
-      narrow: false,
-    })
-    expect(loreWidths({ view: 'detail', innerWidth: 1440 })).toEqual({
-      nav: 220,
-      list: 300,
       detail: 0,
       narrow: false,
     })
     expect(loreWidths({ view: 'map', innerWidth: 1440 })).toEqual({
       nav: 220,
-      list: 0,
       detail: 348,
-      narrow: false,
-    })
-    expect(loreWidths({ view: 'detail', innerWidth: 1440, listClosed: true })).toEqual({
-      nav: 220,
-      list: 40,
-      detail: 0,
       narrow: false,
     })
     expect(loreWidths({ view: 'map', innerWidth: 1440, detailClosed: true })).toEqual({
       nav: 220,
-      list: 0,
       detail: 40,
-      narrow: false,
-    })
-    expect(loreWidths({ view: 'detail', innerWidth: 1440, navClosed: true })).toEqual({
-      nav: 40,
-      list: 300,
-      detail: 0,
       narrow: false,
     })
     expect(loreWidths({ view: 'write', innerWidth: 1440, navClosed: true })).toEqual({
       nav: 40,
-      list: 0,
       detail: 0,
+      narrow: false,
+    })
+    expect(loreWidths({ view: 'map', innerWidth: 1440, navClosed: true })).toEqual({
+      nav: 40,
+      detail: 348,
       narrow: false,
     })
   })
@@ -549,42 +519,95 @@ describe('lore-layout：三栏列宽算法', () => {
   it('预算受限时优先压缩 nav / 侧栏，并夹进范围', () => {
     expect(loreWidths({ view: 'write', innerWidth: 1440, navWidth: 500 })).toEqual({
       nav: 360,
-      list: 0,
       detail: 0,
       narrow: false,
     })
-    // 1100 detail：budget = 1100-56-32-480 = 532；nav 受限 532-240=292；list 受限 532-292=240
-    expect(
-      loreWidths({ view: 'detail', innerWidth: 1100, navWidth: 360, listWidth: 420 })
-    ).toEqual({ nav: 292, list: 240, detail: 0, narrow: false })
-    // 1100 map：budget = 532；other=280；nav=min(220, 252)=220；detail=min(460, 312)=312
+    // 1100 map：budget = 1100-56-2-480 = 562；other=280；nav=min(220, 282)=220；detail=min(460, 342)=342
     expect(
       loreWidths({ view: 'map', innerWidth: 1100, navWidth: 220, detailWidth: 460 })
-    ).toEqual({ nav: 220, list: 0, detail: 312, narrow: false })
-    // 1100 write：budget=548，nav 220
+    ).toEqual({ nav: 220, detail: 342, narrow: false })
+    // 1100 write：budget=563，nav 220
     expect(loreWidths({ view: 'write', innerWidth: 1100 })).toEqual({
       nav: 220,
-      list: 0,
       detail: 0,
+      narrow: false,
+    })
+    // 1100 map 且目录列很宽：nav 受 budget-280=282 限制，摘要列取剩余预算下限 280
+    expect(loreWidths({ view: 'map', innerWidth: 1100, navWidth: 360 })).toEqual({
+      nav: 282,
+      detail: 280,
       narrow: false,
     })
   })
 
-  it('innerWidth 为 0 / 非数字时回退 1440；未知 view 视作 write', () => {
+  it('innerWidth 为 0 / 非数字时回退 1440；未知或旧 detail 视图视作 write', () => {
     expect(loreWidths({ view: 'write', innerWidth: 0 })).toEqual({
       nav: 220,
-      list: 0,
       detail: 0,
       narrow: false,
     })
     expect(loreWidths({ view: 'write', innerWidth: Number.NaN })).toEqual({
       nav: 220,
-      list: 0,
       detail: 0,
       narrow: false,
     })
     expect(
       loreWidths({ view: 'unknown' as unknown as 'write', innerWidth: 1440 })
-    ).toEqual({ nav: 220, list: 0, detail: 0, narrow: false })
+    ).toEqual({ nav: 220, detail: 0, narrow: false })
+    expect(
+      loreWidths({ view: 'detail' as unknown as 'write', innerWidth: 1440 })
+    ).toEqual({ nav: 220, detail: 0, narrow: false })
+  })
+})
+
+
+describe('可变高度大纲窗口', () => {
+  const rows = flattenAllRows(indexLoreTree(Array.from({ length: 1031 }, (_, i) => makeNode('n' + i, null, i))))
+  it('直接到达末行，未访问的中间行不需要挂载', () => {
+    const m = new OutlineMetrics(rows, new Map(), 40)
+    expect(m.at(-1)).toBe(0)
+    expect(m.at(40)).toBe(1)
+    expect(m.at(m.total)).toBe(1030)
+    const { items, tail } = m.slice(1010, 1060, [])
+    expect(items.length).toBe(21)
+    expect(items[0].gap).toBe(40400)
+    expect(items.at(-1)?.row.node.uid).toBe('n1030')
+    expect(tail).toBe(0)
+  })
+  it('滚动时保留编辑、拖拽与跳转行，去重并保持总高度', () => {
+    const m = new OutlineMetrics(rows, new Map([['n0', 79.5]]), 40)
+    const { items, tail } = m.slice(991, 994, ['n992', 'n0', 'n7', 'n1020', 'n0', 'missing'])
+    expect(items.map(item => item.row.node.uid)).toEqual(['n0', 'n7', 'n991', 'n992', 'n993', 'n1020'])
+    expect(items.reduce((sum, item) => sum + item.gap + m.heights[item.row.index], tail)).toBe(m.total)
+    expect(tail).toBe(400)
+  })
+  it('图片、换行和标题高度变化后只补偿视口上方的高度差', () => {
+    const m = new OutlineMetrics(rows, new Map(), 40)
+    const top = 412
+    const shift = m.measure(new Map([['n0', 142.5], ['n8', 32], ['n10', 80], ['n80', 155]]), top)
+    expect(shift).toBe(94.5)
+    expect(m.at(top + shift!)).toBe(10)
+    expect(m.offsets[10] + 12).toBe(top + shift!)
+    expect(m.measure(new Map([['n0', 142.5], ['n1', 0], ['n2', NaN], ['gone', 90]]), top)).toBeNull()
+  })
+  it('切换宽度时按长段落内的进度定位，往返不会跳到之后的条目', () => {
+    const center = new OutlineMetrics(rows, new Map([['n344', 160]]), 40)
+    const left = new OutlineMetrics(rows, new Map(), 40)
+    left.measure(new Map([['n340', 64], ['n344', 80]]), 0)
+    const top = center.offsets[344] + 136
+    const after = left.reflowTop(center, top)
+    expect(left.at(after)).toBe(344)
+    expect(after).toBe(left.offsets[344] + 68)
+    expect(center.reflowTop(left, after)).toBe(top)
+    expect(left.at(left.reflowTop(center, center.offsets[345] - 0.1))).toBe(344)
+    expect(left.reflowTop(center, 0)).toBe(0)
+  })
+  it('折叠、筛选和重排后按节点取回高度，不混用原行号', () => {
+    const m = new OutlineMetrics([rows[600], rows[2]], new Map([['n2', 77]]), 40)
+    expect(m.offsets).toEqual([0, 40, 117])
+    expect(m.slice(0, 1, ['n2']).items.map(x => x.row.index)).toEqual([600, 2])
+    const empty = new OutlineMetrics([], new Map(), 40)
+    expect(empty.at(0)).toBe(-1)
+    expect(empty.slice(0, 20, ['n0'])).toEqual({ items: [], tail: 0 })
   })
 })

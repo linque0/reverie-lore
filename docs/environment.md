@@ -347,7 +347,7 @@ Obsidian 期望的插件入口与元数据字段（本次无法运行验证，�
   "name": "空想书典 · 设定",
   "version": "0.1.0",
   "minAppVersion": "1.5.0",
-  "description": "在 Obsidian 中复现空想书典设定工作台：节点大纲、阅读视图、层级导图、标签权重与关联关系。",
+  "description": "在 Obsidian 中复现空想书典设定工作台：节点大纲、层级导图、标签权重与关联关系。",
   "author": "linque",
   "isDesktopOnly": true
 }

@@ -1,7 +1,7 @@
 /**
  * LoreStore 行为测试（MemoryVaultAdapter，Node 环境）。
  * 覆盖：加载解析、编辑防抖落盘与自身写入不重载、结构编辑、拆分/合并/移动/删除、
- * 复制/剪切/粘贴/导入、标签/权重/分类、关系 CRUD 与级联、块 ID 与元数据键、链接/反向链接、
+ * 复制/剪切/粘贴/导入、标签/分类、关系 CRUD 与级联、块 ID 与元数据键、链接/反向链接、
  * 图片与 embed、撤销重做、折叠与导航折叠、UI 状态、标题模式、错误处理等。
  */
 
@@ -48,10 +48,10 @@ function basePluginData(settingsPatch: Partial<LoreSettings> = {}): LorePluginDa
     settings: baseSettings(settingsPatch),
     meta: {
       nodes: {
-        [`${DOC_A}#lingneng`]: { tags: ['能力', '体系'], weight: 'key', kind: 'power' },
+        [`${DOC_A}#lingneng`]: { tags: ['能力', '体系'], kind: 'power' },
       },
       tagMeta: {
-        体系: { weight: 'key', createdAt: 1000 },
+        体系: { createdAt: 1000 },
         能力: 1001,
       },
       relations: [
@@ -80,16 +80,15 @@ function basePluginData(settingsPatch: Partial<LoreSettings> = {}): LorePluginDa
       orphans: { nodes: {}, relations: {}, docs: {} },
     },
     ui: {
-      view: 'detail',
+      view: 'write',
       activeDocPath: DOC_A,
       activeBlockId: 'lingneng',
       activeWeakKey: null,
       scope: 'set',
       navFold: [DOC_B, `${DOC_A}#b:lingneng`],
       folded: { [DOC_A]: ['b:lingneng'], [DOC_B]: ['b:missing'] },
-      widths: { nav: 260, list: 320, detail: 360 },
+      widths: { nav: 260, detail: 360 },
       navClosed: true,
-      listClosed: false,
       detailClosed: false,
       treeDirection: 'double',
       treeEdgeStyle: 'curve',
@@ -228,7 +227,7 @@ describe('LoreStore 加载与解析', () => {
     expect(lingneng.uid).toBe('b:lingneng')
     expect(lingneng.markdown).toBe('【灵能】')
     expect(lingneng.tags).toEqual(['能力', '体系'])
-    expect(lingneng.weight).toBe('key')
+    expect(lingneng).not.toHaveProperty('weight')
     expect(lingneng.kind).toBe('power')
     const sub = nodeByText(store, DOC_A, '小节标题')
     expect(sub.blockType).toBe('bullet')
@@ -240,8 +239,8 @@ describe('LoreStore 加载与解析', () => {
     expect(store.state.meta.docs?.[DOC_D]?.titleMode).toBe('lone-h1')
 
     // 旧格式 tagMeta 数字条目升级
-    expect(store.state.meta.tagMeta['能力']).toEqual({ weight: 'standard', createdAt: 1001 })
-    expect(store.state.meta.tagMeta['体系']).toEqual({ weight: 'key', createdAt: 1000 })
+    expect(store.state.meta.tagMeta['能力']).toEqual({ createdAt: 1001 })
+    expect(store.state.meta.tagMeta['体系']).toEqual({ createdAt: 1000 })
 
     // UI 恢复
     expect(store.state.activeDocPath).toBe(DOC_A)
@@ -249,14 +248,14 @@ describe('LoreStore 加载与解析', () => {
     expect(store.state.activeNode?.blockId).toBe('lingneng')
     expect(store.state.activeDoc?.docPath).toBe(DOC_A)
     expect(store.state.activePath.map((node) => node.uid)).toEqual(['b:lingneng'])
-    expect(store.state.view).toBe('detail')
+    expect(store.state.view).toBe('write')
     expect(store.state.scope).toBe('set')
     expect(store.state.foldedUids.has('b:lingneng')).toBe(true)
     expect(store.state.foldedByDoc[DOC_A].has('b:lingneng')).toBe(true)
     expect(store.state.ui.folded[DOC_B]).toBeUndefined() // 未命中的弱键被剔除
     expect(store.state.navFoldKeys.has(DOC_B)).toBe(true)
     expect(store.state.navFoldKeys.has(`${DOC_A}#b:lingneng`)).toBe(true)
-    expect(store.state.ui.widths).toEqual({ nav: 260, list: 320, detail: 360 })
+    expect(store.state.ui.widths).toEqual({ nav: 260, detail: 360 })
     expect(store.state.ui.navClosed).toBe(true)
     expect(store.state.ui.treeDirection).toBe('double')
     expect(store.state.ui.treeEdgeStyle).toBe('curve')
@@ -287,8 +286,7 @@ describe('LoreStore 加载与解析', () => {
     expect(store.state.activeRelations[0].otherTitle).toBe('乙')
     expect(store.state.activeRelations[0].resolved).toBe(true)
 
-    // 有效权重（显式优先）
-    expect(store.effectiveWeightOf(DOC_A, lingneng.uid)).toBe('key')
+
 
     // 嵌入解析：node.html 已带 src
     const daiTu = nodeByText(store, DOC_D, '带图')
@@ -351,7 +349,7 @@ describe('LoreStore 加载与解析', () => {
       meta: {
         nodes: {
           'bad-key': { tags: ['x'] },
-          [`${DOC_A}#abc`]: { tags: [' 标签 ', '标签', '  '], weight: 'bogus', kind: 'nope' },
+          [`${DOC_A}#abc`]: { tags: [' 标签 ', '标签', '  '], weight: 'core', kind: 'nope' },
           [`${DOC_A}#def`]: 'not-object',
         },
         tagMeta: { 旧标签: 123, 新标签: { weight: 'core', createdAt: 456 } },
@@ -367,7 +365,7 @@ describe('LoreStore 加载与解析', () => {
       ui: {
         view: 'nope',
         navFold: ['ok.md', 'ok.md#b:abc', 'ok.md#x:bad', 123],
-        folded: { [DOC_A]: ['b:abc', 'bad'], empty: [] },
+        folded: { [DOC_A]: ['b:abc', 'bad'], [DOC_B]: [], empty: [] },
         widths: { nav: 9999, list: 10, detail: 300 },
         historyBack: Array.from({ length: 60 }, (_, i) => ({
           view: 'write',
@@ -380,11 +378,11 @@ describe('LoreStore 加载与解析', () => {
     const { data, warnings } = normalizePluginData(raw, baseSettings())
     expect(warnings.length).toBeGreaterThan(0)
     expect(data.version).toBe(1)
-    expect(data.meta.nodes[`${DOC_A}#abc`]).toEqual({ tags: ['标签'], weight: null, kind: null })
+    expect(data.meta.nodes[`${DOC_A}#abc`]).toEqual({ tags: ['标签'], kind: null })
     expect(data.meta.nodes['bad-key']).toBeUndefined()
     expect(data.meta.nodes[`${DOC_A}#def`]).toBeUndefined()
-    expect(data.meta.tagMeta['旧标签']).toEqual({ weight: 'standard', createdAt: 123 })
-    expect(data.meta.tagMeta['新标签']).toEqual({ weight: 'core', createdAt: 456 })
+    expect(data.meta.tagMeta['旧标签']).toEqual({ createdAt: 123 })
+    expect(data.meta.tagMeta['新标签']).toEqual({ createdAt: 456 })
     expect(data.meta.relations).toHaveLength(3)
     expect(data.meta.relations[0].label).toBe('关联')
     const dupIds = data.meta.relations.map((relation) => relation.id)
@@ -392,11 +390,28 @@ describe('LoreStore 加载与解析', () => {
     expect(data.meta.docs).toEqual({ [DOC_A]: { titleMode: 'none' } })
     expect(data.ui.view).toBe('write')
     expect(data.ui.navFold).toEqual(['ok.md', 'ok.md#b:abc'])
-    expect(data.ui.folded).toEqual({ [DOC_A]: ['b:abc'] })
-    expect(data.ui.widths.nav).toBeLessThanOrEqual(360)
-    expect(data.ui.widths.list).toBeGreaterThanOrEqual(240)
+    expect(data.ui.folded).toEqual({ [DOC_A]: ['b:abc'], [DOC_B]: [] })
+    expect(data.ui.widths).toEqual({ nav: 360, detail: 300 })
     expect(data.ui.historyBack).toHaveLength(50)
     expect(data.ui.historyBack[0].docPath).toBe('d10.md')
+
+    // 旧版数据兼容：view='detail' 回退到默认视图，遗留 list 宽度 / listClosed 被忽略
+    const legacy = normalizePluginData(
+      {
+        version: 1,
+        settings: { defaultView: 'detail' },
+        ui: {
+          view: 'detail',
+          widths: { nav: 240, list: 300, detail: 360 },
+          listClosed: true,
+        },
+      },
+      baseSettings()
+    ).data
+    expect(legacy.settings.defaultView).toBe('write')
+    expect(legacy.ui.view).toBe('write')
+    expect(legacy.ui.widths).toEqual({ nav: 240, detail: 360 })
+    expect('listClosed' in legacy.ui).toBe(false)
 
     const fresh = normalizePluginData(null, baseSettings({ settingsFolder: '设定' }))
     expect(fresh.data.version).toBe(1)
@@ -547,14 +562,11 @@ describe('LoreStore 编辑、防抖写回与历史', () => {
     ])
     expect(store.state.meta.nodes[`${DOC_A}#${id}`]).toEqual({ tags: ['国家', '核心势力'] })
     expect(store.getNode(DOC_A, target.uid)?.tags).toEqual(['国家', '核心势力'])
-    expect(store.state.meta.tagMeta['国家']).toBeUndefined() // setNodeTags 不自动创建 tagMeta
-
-    // 创建标签池（不进文档历史）
-    expect(await store.createTag('核心势力', 'core')).toBe(true)
-    expect(await store.createTag('核心势力', 'key')).toBe(false) // 已存在 → 更新权重，返回 false
-    expect(store.state.meta.tagMeta['核心势力']).toMatchObject({ weight: 'key' })
-    await store.setTagWeight('国家', 'accent')
-    expect(store.state.meta.tagMeta['国家']).toMatchObject({ weight: 'accent' })
+    expect(store.state.meta.tagMeta['国家']).toEqual({ createdAt: expect.any(Number) })
+    const createdAt = store.state.meta.tagMeta['核心势力']
+    expect(await store.createTag('#核心势力')).toBe(false)
+    expect(store.state.meta.tagMeta['核心势力']).toEqual(createdAt)
+    expect(await store.createTag('地区')).toBe(true)
 
     // undo：标签回退，但块 ID 保留（节点与磁盘）
     expect(await store.undo(DOC_A)).toBe(true)
@@ -562,8 +574,8 @@ describe('LoreStore 编辑、防抖写回与历史', () => {
     expect(afterUndo?.blockId).toBe(id)
     expect(afterUndo?.tags).toEqual([])
     expect(store.state.meta.nodes[`${DOC_A}#${id}`]).toBeUndefined()
-    expect(store.state.meta.tagMeta['核心势力']).toMatchObject({ weight: 'key' }) // tagMeta 不回滚
-    expect(store.state.meta.tagMeta['国家']).toMatchObject({ weight: 'accent' })
+    expect(store.state.meta.tagMeta['核心势力']).toEqual({ createdAt: expect.any(Number) }) // tagMeta 不回滚
+    expect(store.state.meta.tagMeta['国家']).toEqual({ createdAt: expect.any(Number) })
     await store.save()
     expect(adapter.getFile(DOC_A)).toContain(`- 长明共和国 ^${id}`)
 
@@ -579,24 +591,30 @@ describe('LoreStore 编辑、防抖写回与历史', () => {
     store.dispose()
   })
 
-  it('显式权重覆盖 / 跟随标签；分类覆盖；图片 UI', async () => {
+  it('更新标签后立即刷新筛选，移除最后一个绑定后仍可复用，重载后保留', async () => {
+    const adapter = createFixtureAdapter()
+    const store = makeStore(adapter)
+    await store.load()
+    const target = nodeByText(store, DOC_A, '【灵能】')
+    store.setSearchQuery('#术法')
+    expect(store.state.searchResult.hits).toHaveLength(0)
+    expect(await store.setNodeTags(DOC_A, target.uid, ['#术法', '术法', '__proto__'])).toBe(true)
+    expect(store.state.searchResult.hits.map(hit => hit.node.uid)).toEqual([target.uid])
+    expect(await store.setNodeTags(DOC_A, target.uid, [])).toBe(true)
+    expect(store.state.searchResult.hits).toHaveLength(0)
+    await store.save()
+    const next = makeStore(adapter)
+    await next.load()
+    expect(next.state.meta.tagMeta['术法']).toEqual({ createdAt: expect.any(Number) })
+    expect(Object.hasOwn(next.state.meta.tagMeta, '__proto__')).toBe(true)
+    expect(next.getNode(DOC_A, target.uid)?.tags).toEqual([])
+  })
+
+  it('分类覆盖与图片 UI', async () => {
     const adapter = createFixtureAdapter({ includeEmbed: true })
     const store = makeStore(adapter)
     await store.load()
     const lingneng = nodeByText(store, DOC_A, '【灵能】')
-
-    // 显式权重优先
-    expect(await store.setNodeWeight(DOC_A, lingneng.uid, 'core')).toBe(true)
-    expect(store.effectiveWeightOf(DOC_A, lingneng.uid)).toBe('core')
-    expect(store.state.meta.nodes[`${DOC_A}#lingneng`]).toMatchObject({ weight: 'core' })
-    // 清除显式 → 跟随标签（体系=key）
-    expect(await store.setNodeWeight(DOC_A, lingneng.uid, null)).toBe(true)
-    expect(store.getNode(DOC_A, lingneng.uid)?.weight).toBeNull()
-    expect(store.effectiveWeightOf(DOC_A, lingneng.uid)).toBe('key')
-    // 标签池权重变化影响推导
-    await store.setTagWeight('体系', 'trivial')
-    expect(store.effectiveWeightOf(DOC_A, lingneng.uid)).toBe('trivial')
-    expect(await store.setNodeWeight(DOC_A, lingneng.uid, 'bogus' as never)).toBe(false)
 
     // 分类覆盖
     expect(await store.setNodeKind(DOC_A, lingneng.uid, 'faction')).toBe(true)
@@ -764,7 +782,7 @@ describe('LoreStore 结构编辑', () => {
     expect(store.updateNodeMarkdown(DOC_A, linjiang.uid, '重新有内容')).toBe(true)
     expect(store.state.historyDepth.undo).toBe(depthBefore)
 
-    // quote：行 trim/去空行；空 quote 拒绝
+    // quote：行 trim/去空行；清空后保留引用类型
     const quoteAdapter = createFixtureAdapter({
       files: { '设定/含引用.md': '# 含引用\n\n> 第一行\n> 第二行\n\n- 列表项\n' },
     })
@@ -775,10 +793,183 @@ describe('LoreStore 结构编辑', () => {
     expect(quote.markdown).toBe('第一行\n第二行')
     expect(store2.updateNodeMarkdown('设定/含引用.md', quote.uid, '  第一行  \n\n  第二行 ')).toBe(true)
     expect(store2.getNode('设定/含引用.md', quote.uid)?.markdown).toBe('第一行\n第二行')
-    expect(store2.updateNodeMarkdown('设定/含引用.md', quote.uid, '   ')).toBe(false)
-    expect(store2.getNode('设定/含引用.md', quote.uid)?.markdown).toBe('第一行\n第二行')
+    expect(store2.updateNodeMarkdown('设定/含引用.md', quote.uid, '   ')).toBe(true)
+    expect(store2.getNode('设定/含引用.md', quote.uid)).toMatchObject({ blockType: 'quote', markdown: '' })
     store.dispose()
     store2.dispose()
+  })
+
+  it('删到最后一个字可停留为空，保存重开后标题层级、引用、文本和 ID 都能恢复并续写', async () => {
+    const adapter = createFixtureAdapter({ files: {
+      [DOC_B]: '# 以 ^head\r\n- 子项\r\n## 次 ^sub\r\n> 以 ^q\r\n以 ^t\r\n- 以 ^b\r\n',
+    } })
+    const s = makeStore(adapter)
+    await s.load()
+    const ids = ['head', 'sub', 'q', 't', 'b']
+    for (const id of ids) expect(s.updateNodeMarkdown(DOC_B, 'b:' + id, '')).toBe(true)
+    await s.save()
+    s.dispose()
+    const reopened = makeStore(adapter)
+    await reopened.load()
+    const nodes = idxOf(reopened, DOC_B).live
+    expect(nodes.map(n => [n.blockType, n.markdown, n.parentId])).toEqual([
+      ['heading', '', null], ['bullet', '子项', 'b:head'], ['heading', '', 'b:head'],
+      ['quote', '', 'b:sub'], ['text', '', 'b:sub'], ['empty', '', 'b:sub'],
+    ])
+    for (const id of ids) expect(reopened.updateNodeMarkdown(DOC_B, 'b:' + id, '改')).toBe(true)
+    expect(reopened.updateNodeMarkdown(DOC_B, 'b:t', '- 不可改为列表')).toBe(false)
+    await reopened.save()
+    expect(adapter.getFile(DOC_B)).toBe('# 改 ^head\r\n- 子项\r\n## 改 ^sub\r\n> 改 ^q\r\n改 ^t\r\n- 改 ^b\r\n')
+    expect(reopened.deleteNode(DOC_B, 'b:head')).toBe(true)
+    expect(idxOf(reopened, DOC_B).live).toHaveLength(0)
+    expect(await reopened.undo(DOC_B)).toBe(true)
+    expect(idxOf(reopened, DOC_B).live).toHaveLength(6)
+    reopened.dispose()
+  })
+
+  it('批注单独保存、撤销并重开，保留正文、块 ID 和子级，不把软换行当作批注', async () => {
+    const adapter = createFixtureAdapter({ files: {
+      [DOC_B]: '# 角色 ^role\n- 原文<br>续行 ^body\n  - 子项\n> 引文 ^q\n文本 ^t\n- ^blank',
+    } })
+    const s = makeStore(adapter)
+    await s.load()
+    const note = '以所需势力划分\n- <标签> & </small> ^abc'
+    const ids = ['role', 'body', 'q', 't', 'blank']
+    for (const id of ids) expect(s.updateNodeAnnotation(DOC_B, 'b:' + id, note)).toBe(true)
+    expect(await s.undo(DOC_B)).toBe(true)
+    expect(s.getNode(DOC_B, 'b:blank')?.annotation).toBeUndefined()
+    expect(await s.redo(DOC_B)).toBe(true)
+    await s.save()
+    expect(adapter.getFile(DOC_B)?.split('\n')).toHaveLength(6)
+    s.dispose()
+    const reopened = makeStore(adapter)
+    await reopened.load()
+    expect(idxOf(reopened, DOC_B).live).toHaveLength(6)
+    for (const id of ids) expect(reopened.getNode(DOC_B, 'b:' + id)?.annotation).toBe(note)
+    expect(reopened.getNode(DOC_B, 'b:body')?.markdown).toBe('原文<br>续行')
+    expect(nodeByText(reopened, DOC_B, '子项').parentId).toBe('b:body')
+    expect(reopened.getNode(DOC_B, 'b:blank')?.blockType).toBe('empty')
+    for (const id of ids) expect(reopened.updateNodeAnnotation(DOC_B, 'b:' + id, '')).toBe(true)
+    await reopened.save()
+    expect(adapter.getFile(DOC_B)).toBe('# 角色 ^role\n- 原文<br>续行 ^body\n  - 子项\n> 引文 ^q\n文本 ^t\n- ^blank')
+    reopened.dispose()
+  })
+
+  it('批注可搜索、可复制，拆分保留在原节点，合并保留双方批注', async () => {
+    const { store } = await loaded()
+    const uid = nodeByText(store, DOC_A, '临江市').uid
+    store.updateNodeAnnotation(DOC_A, uid, '角色分组')
+    store.setSearchQuery('临江 角色分组')
+    expect(store.state.searchResult.hitIds[DOC_A]?.has(uid)).toBe(true)
+    store.clearSearch()
+    store.copySubtree(DOC_A, uid)
+    const [copy] = store.pasteClipboard(DOC_A, uid, 'after')
+    expect(store.getNode(DOC_A, copy)?.annotation).toBe('角色分组')
+    const next = store.splitNode(DOC_A, copy, '临江', '市')!
+    expect(store.getNode(DOC_A, next)?.annotation).toBeUndefined()
+    store.updateNodeAnnotation(DOC_A, next, '按势力划分')
+    expect(store.mergeNodeWithPrevious(DOC_A, next)).toBe(true)
+    expect(store.getNode(DOC_A, copy)).toMatchObject({ markdown: '临江市', annotation: '角色分组\n按势力划分' })
+    store.dispose()
+  })
+
+  it('视图和跨笔记导航遇到未提交输入时保持当前位置，解除守卫后可切换', async () => {
+    const { store } = await loaded()
+    store.setView('map')
+    const guard = vi.fn(() => false)
+    const remove = store.beforeNavigate(guard)
+    store.setView('write')
+    store.selectDocument(DOC_B)
+    store.selectNode(DOC_B, null)
+    store.goBack()
+    expect(guard).toHaveBeenCalledTimes(4)
+    expect(store.state.view).toBe('map')
+    expect(store.state.activeDocPath).toBe(DOC_A)
+    remove()
+    store.setView('write')
+    expect(store.state.view).toBe('write')
+    store.dispose()
+  })
+
+  it('相邻引用在保存、重开、再次编辑时保持独立的块 ID、批注和行号', async () => {
+    const before = '> 北岸<br><small data-rl-note>水路</small> ^head\r\n- 隔 ^mid\r\n> 南岸<br><small data-rl-note>陆路</small> ^end\r\n'
+    const adapter = createFixtureAdapter({ files: { [DOC_A]: before } })
+    const store = makeStore(adapter)
+    await store.load()
+    expect(store.deleteNode(DOC_A, 'b:mid')).toBe(true)
+    await store.save()
+    expect(adapter.getFile(DOC_A)).toBe(before.replace('- 隔 ^mid', ''))
+    expect(store.getNode(DOC_A, 'b:end')?.source).toMatchObject({ lineStart: 2, blankBefore: 1, dirty: false })
+    store.dispose()
+    const reopened = makeStore(adapter)
+    await reopened.load()
+    expect(reopened.getNode(DOC_A, 'b:head')).toMatchObject({ markdown: '北岸', annotation: '水路' })
+    expect(reopened.getNode(DOC_A, 'b:end')).toMatchObject({ markdown: '南岸', annotation: '陆路' })
+    reopened.updateNodeMarkdown(DOC_A, 'b:head', '新北岸')
+    await reopened.save()
+    expect(adapter.getFile(DOC_A)).toBe(before.replace('- 隔 ^mid', '').replace('北岸', '新北岸'))
+    reopened.dispose()
+  })
+
+  it('合并保留子树层级，确认前不改块引用，迁移、恢复与重做各为一步', async () => {
+    const before = '- 甲 ^left\n  - 灯塔 ^lamp\n- 乙 ^right\n  - 集市 ^market\n- [[#^right|原名]] [[#^right]] ![[#^right]] \\[[#^right]] ^ref'
+    const adapter = createFixtureAdapter({ files: { [DOC_A]: before } })
+    const store = makeStore(adapter)
+    await store.load()
+    expect(store.blockReferences(DOC_A, new Set(['right']))).toHaveLength(3)
+    expect(store.mergeNodes(DOC_A, 'b:right', 'b:left', '甲乙')).toBe(false)
+    expect(store.state.historyDepth.undo).toBe(0)
+    expect(store.mergeNodes(DOC_A, 'b:right', 'b:left', '甲乙', true)).toBe(true)
+    expect(childTexts(store, DOC_A, 'b:left')).toEqual(['灯塔', '集市'])
+    expect(store.getNode(DOC_A, 'b:ref')?.markdown).toBe('[[#^left|原名]] [[#^left]] ![[#^left]] \\[[#^right]]')
+    await store.save()
+    expect(await store.undo(DOC_A)).toBe(true)
+    await store.save()
+    expect(adapter.getFile(DOC_A)).toBe(before)
+    expect(await store.redo(DOC_A)).toBe(true)
+    expect(store.getNode(DOC_A, 'b:market')?.parentId).toBe('b:left')
+    store.dispose()
+  })
+
+  it('其他文档仍在引用待合并的块时，不允许丢弃其 ID，也不改写其他文档', async () => {
+    const link = '- [[甲设定集#^right|乙]]'
+    const adapter = createFixtureAdapter({ files: { [DOC_A]: '- 甲 ^left\n- 乙 ^right', [DOC_B]: link } })
+    const store = makeStore(adapter)
+    await store.load()
+    expect(store.mergeNodes(DOC_A, 'b:right', 'b:left', '甲乙', true)).toBe(false)
+    expect(store.getNode(DOC_A, 'b:right')?.markdown).toBe('乙')
+    await store.save()
+    expect(adapter.getFile(DOC_B)).toBe(link)
+    store.dispose()
+  })
+
+  it('上一行无块 ID 时原样接收被合并节点的块 ID、标签与引用', async () => {
+    const adapter = createFixtureAdapter({ files: { [DOC_A]: '- 甲\n- 乙 ^right\n- [[#^right]] ^ref' } })
+    const store = makeStore(adapter)
+    await store.load()
+    const uid = nodeByText(store, DOC_A, '甲').uid
+    await store.setNodeTags(DOC_A, 'b:right', ['城市'])
+    expect(store.mergeNodeWithPrevious(DOC_A, 'b:right')).toBe(true)
+    expect(store.getNode(DOC_A, uid)).toMatchObject({ blockId: 'right', tags: ['城市'] })
+    await store.save()
+    expect(adapter.getFile(DOC_A)).toBe('- 甲乙 ^right\n- [[#^right]] ^ref')
+    store.dispose()
+  })
+
+  it('空行粘贴复用首行身份，保留层级与批注，撤销可完整复原', async () => {
+    const adapter = createFixtureAdapter({ files: { [DOC_A]: '- ^row\n- 末' } })
+    const store = makeStore(adapter)
+    await store.load()
+    store.updateNodeAnnotation(DOC_A, 'b:row', '注释')
+    const ids = store.pastePlainText(DOC_A, 'b:row', 'after', '- 市集\n  - 灯火\n- 码头')
+    expect(ids[0]).toBe('b:row')
+    expect(store.getNode(DOC_A, ids[0])).toMatchObject({ blockId: 'row', markdown: '市集', annotation: '注释' })
+    expect(childTexts(store, DOC_A, ids[0])).toEqual(['灯火'])
+    expect(childTexts(store, DOC_A, null)).toEqual(['市集', '码头', '末'])
+    expect(await store.undo(DOC_A)).toBe(true)
+    expect(store.getNode(DOC_A, 'b:row')).toMatchObject({ blockType: 'empty', annotation: '注释' })
+    expect(idxOf(store, DOC_A).live).toHaveLength(2)
+    store.dispose()
   })
 
   it('indent / outdent / moveNode / moveNodeUp / moveNodeDown 及非法移动拒绝', async () => {
@@ -858,8 +1049,8 @@ describe('LoreStore 结构编辑', () => {
     const restored = nodeByText(store, DOC_A, '【灵能】')
     expect(restored.blockId).toBe('lingneng')
     expect(restored.tags).toEqual(['能力', '体系'])
-    expect(restored.weight).toBe('key')
-    expect(store.state.meta.nodes[`${DOC_A}#lingneng`]).toEqual({ tags: ['能力', '体系'], weight: 'key', kind: 'power' })
+    expect(restored).not.toHaveProperty('weight')
+    expect(store.state.meta.nodes[`${DOC_A}#lingneng`]).toEqual({ tags: ['能力', '体系'], kind: 'power' })
     expect(store.state.meta.relations.map((relation) => relation.id).sort()).toEqual(['rel_00000001', 'rel_00000002'])
     await store.save()
     expect(adapter.getFile(DOC_A)).toContain('【灵能】 ^lingneng')
@@ -870,7 +1061,7 @@ describe('LoreStore 结构编辑', () => {
     store.dispose()
   })
 
-  it('mergeNodes：合并内容、元数据、块 ID 与关系；子节点上提；empty 目标不丢字；拒绝 heading/image', async () => {
+  it('mergeNodes：合并内容、元数据、块 ID 与关系；保留子级；empty 目标不丢字；拒绝 heading/image', async () => {
     const adapter = createFixtureAdapter()
     const store = makeStore(adapter)
     await store.load()
@@ -878,7 +1069,6 @@ describe('LoreStore 结构编辑', () => {
     const changming = nodeByText(store, DOC_A, '长明共和国')
     const linjiang = nodeByText(store, DOC_A, '临江市')
     expect(await store.setNodeTags(DOC_A, changming.uid, ['国家'])).toBe(true)
-    expect(await store.setNodeWeight(DOC_A, changming.uid, 'core')).toBe(true)
     expect(await store.setNodeTags(DOC_A, linjiang.uid, ['城市', '体系'])).toBe(true)
     const cmId = store.getNode(DOC_A, changming.uid)?.blockId as string
     const ljId = store.getNode(DOC_A, linjiang.uid)?.blockId as string
@@ -899,8 +1089,7 @@ describe('LoreStore 结构编辑', () => {
     expect(merged?.markdown).toBe('长明共和国与临江市')
     expect(merged?.blockId).toBe(cmId)
     expect(merged?.tags).toEqual(['国家', '城市', '体系'])
-    expect(merged?.weight).toBe('core')
-    expect(store.state.meta.nodes[`${DOC_A}#${cmId}`]).toEqual({ tags: ['国家', '城市', '体系'], weight: 'core' })
+    expect(store.state.meta.nodes[`${DOC_A}#${cmId}`]).toEqual({ tags: ['国家', '城市', '体系'] })
     expect(store.state.meta.nodes[`${DOC_A}#${ljId}`]).toBeUndefined()
     const remapped = store.state.meta.relations.find((item) => item.label === '影响')
     expect(remapped?.from).toEqual({ kind: 'node', docPath: DOC_A, blockId: cmId })
@@ -929,7 +1118,7 @@ describe('LoreStore 结构编辑', () => {
     expect(store.mergeNodes(DOC_B, bing.uid, yi.uid, '合并标题')).toBe(false)
     expect(store.mergeNodeWithPrevious(DOC_B, bing.uid)).toBe(false)
 
-    // 子节点上提 + target 无 ID 时生成块 ID
+    // 保留子节点，target 无 ID 时沿用 source 的块 ID
     store.selectDocument(DOC_A)
     const hostRoot = idxOf(store, DOC_A).roots[0].uid
     const hostId = store.addNode(DOC_A, { parentUid: hostRoot, markdown: '宿主', blockType: 'bullet' }) as string
@@ -1010,7 +1199,7 @@ describe('LoreStore 结构编辑', () => {
     const restoredNode = store.getNode(DOC_A, 'b:lingneng')
     expect(restoredNode?.blockId).toBe('lingneng')
     expect(restoredNode?.tags).toEqual(['能力', '体系'])
-    expect(store.state.meta.nodes[`${DOC_A}#lingneng`]).toEqual({ tags: ['能力', '体系'], weight: 'key', kind: 'power' })
+    expect(store.state.meta.nodes[`${DOC_A}#lingneng`]).toEqual({ tags: ['能力', '体系'], kind: 'power' })
     expect(store.state.meta.relations.some((item) => item.id === 'rel_00000001')).toBe(true)
 
     // cut 跨文档粘贴 → 降级为 copy（剥离块 ID / 元数据）；落到 丙篇 末尾子树
@@ -1639,6 +1828,101 @@ describe('LoreStore 折叠、导航与 UI 状态', () => {
     return { adapter, store }
   }
 
+  const largePath = '设定/航线.md'
+  const largeText = '- 港口 ^harbor\n' + Array.from({ length: 90 }, (_, i) =>
+    `  - 航线${i} ^route${i}\n    - 终点${i} ^end${i}\n`).join('')
+
+  it('首次直接进入大导图才按规模折叠，全部展开后跨文档和重载都保留', async () => {
+    const adapter = createFixtureAdapter({ files: { [largePath]: largeText } })
+    const store = makeStore(adapter)
+    await store.load()
+    store.selectDocument(largePath, { view: 'map' })
+    expect(store.state.foldedUids.size).toBe(90)
+    store.foldToLevel(largePath, Infinity)
+    store.selectDocument(DOC_A)
+    expect(store.state.foldedUids.has('b:lingneng')).toBe(true)
+    store.selectDocument(largePath)
+    expect(store.state.foldedUids.size).toBe(0)
+    await store.save()
+    store.dispose()
+    const reopened = makeStore(adapter)
+    await reopened.load()
+    expect(reopened.state.view).toBe('map')
+    expect(reopened.state.ui.folded[largePath]).toEqual([])
+    expect(reopened.state.foldedUids.size).toBe(0)
+    expect(await adapter.read(largePath)).toBe(largeText)
+    reopened.dispose()
+  })
+
+  it('大纲转导图沿用折叠状态，即使选中项在已收起的分支中', async () => {
+    const adapter = createFixtureAdapter({ files: { [largePath]: largeText } })
+    const store = makeStore(adapter)
+    await store.load()
+    store.selectNode(largePath, 'b:end3', { reveal: false })
+    store.setView('map')
+    expect(store.state.foldedUids.size).toBe(0)
+    store.setFold(largePath, 'b:route3', true)
+    store.setFold(largePath, 'b:route6', true)
+    store.setView('write')
+    store.setView('map')
+    await store.save()
+    store.dispose()
+    const reopened = makeStore(adapter)
+    await reopened.load()
+    expect(reopened.state.activeUid).toBe('b:end3')
+    expect([...reopened.state.foldedUids]).toEqual(['b:route3', 'b:route6'])
+    reopened.toggleFold(largePath, 'b:route3')
+    reopened.toggleFold(largePath, 'b:route6')
+    await reopened.save()
+    await reopened.reload()
+    expect(reopened.state.ui.folded[largePath]).toEqual([])
+    reopened.dispose()
+  })
+
+  it('兼容旧版没有折叠键的全展开笔记，保留已保存的视口和阅读位置', async () => {
+    const data = basePluginData()
+    data.ui.view = 'map'
+    data.ui.positions[largePath] = { scrollTop: 340 }
+    const adapter = createFixtureAdapter({ pluginData: data, files: { [largePath]: largeText } })
+    const store = makeStore(adapter)
+    await store.load()
+    store.selectDocument(largePath)
+    expect(store.state.foldedUids.size).toBe(0)
+    expect(store.state.ui.positions[largePath].scrollTop).toBe(340)
+    store.dispose()
+  })
+
+  it('恢复旧版导图时只要有视口或上次活动文档记录，也不重置全展开状态', async () => {
+    for (const active of [true, false]) {
+      const data = basePluginData()
+      data.ui.view = 'map'
+      if (active) data.ui.activeDocPath = largePath
+      else data.ui.mapViews[largePath] = { panX: 170, panY: -250, zoom: 0.8 }
+      const adapter = createFixtureAdapter({ pluginData: data, files: { [largePath]: largeText } })
+      const store = makeStore(adapter)
+      await store.load()
+      if (!active) store.selectDocument(largePath)
+      expect(store.state.activeIndex?.live.length).toBe(181)
+      expect(store.state.foldedUids.size).toBe(0)
+      store.dispose()
+    }
+  })
+
+  it('尚未打开的文档也能明确记住全部展开，不依赖滚动位置', async () => {
+    const adapter = createFixtureAdapter({ files: { [largePath]: largeText } })
+    const store = makeStore(adapter)
+    await store.load()
+    store.unfoldAll(largePath)
+    await store.save()
+    store.dispose()
+    const reopened = makeStore(adapter)
+    await reopened.load()
+    expect(reopened.state.ui.positions[largePath]).toBeUndefined()
+    reopened.selectDocument(largePath, { view: 'map' })
+    expect(reopened.state.foldedUids.size).toBe(0)
+    reopened.dispose()
+  })
+
   it('大纲折叠：toggleFold / setFold / foldAll / unfoldAll / foldToLevel 与 foldedByDoc / foldedUids 同步', async () => {
     const { store } = await loaded()
     const changming = nodeByText(store, DOC_A, '长明共和国')
@@ -1671,7 +1955,7 @@ describe('LoreStore 折叠、导航与 UI 状态', () => {
 
     store.unfoldAll(DOC_A)
     expect(store.state.foldedUids.size).toBe(0)
-    expect(store.state.ui.folded[DOC_A]).toBeUndefined()
+    expect(store.state.ui.folded[DOC_A]).toEqual([])
 
     store.foldToLevel(DOC_A, 1)
     expect(store.state.foldedByDoc[DOC_A].has(changming.uid)).toBe(true)
@@ -1767,7 +2051,7 @@ describe('LoreStore 折叠、导航与 UI 状态', () => {
     expect(store.state.ui.view).toBe('map')
     expect(store.state.ui.historyForward).toHaveLength(0)
     const back = store.state.ui.historyBack.pop() as { view: string; docPath: string }
-    expect(back.view).toBe('detail')
+    expect(back.view).toBe('write')
     expect(back.docPath).toBe(DOC_A)
 
     // openLocation：按 blockId / weakKey 定位
@@ -1775,9 +2059,9 @@ describe('LoreStore 折叠、导航与 UI 状态', () => {
     expect(store.state.view).toBe('write')
     expect(store.state.activeUid).toBe('b:lingneng')
     const weakKey = uiKeyOf(store, DOC_A, linjiang.uid)
-    store.openLocation({ view: 'detail', docPath: DOC_A, blockId: null, weakKey }, { recordHistory: false })
+    store.openLocation({ view: 'map', docPath: DOC_A, blockId: null, weakKey }, { recordHistory: false })
     expect(store.state.activeUid).toBe(linjiang.uid)
-    expect(store.state.view).toBe('detail')
+    expect(store.state.view).toBe('map')
 
     // selectDocument(null) 清空；keepSearch:false 清空搜索词
     store.setSearchQuery('临江')
@@ -1816,15 +2100,12 @@ describe('LoreStore 折叠、导航与 UI 状态', () => {
 
     store.setPaneWidth('nav', 9999)
     expect(store.state.ui.widths.nav).toBeLessThanOrEqual(360)
-    store.setPaneWidth('list', 10)
-    expect(store.state.ui.widths.list).toBeGreaterThanOrEqual(240)
     store.setPaneWidth('detail', 350)
     expect(store.state.ui.widths.detail).toBe(350)
     store.resetPaneWidth('detail')
     expect(store.state.ui.widths.detail).toBe(348)
     store.resetPaneWidth('nav')
-    store.resetPaneWidth('list')
-    store.setPaneClosed('list', true)
+    store.setPaneClosed('detail', true)
     store.setTreeDirection('single')
     store.setTreeEdgeStyle('elbow')
     store.setScrollPosition(DOC_B, { scrollTop: 88, scrollLeft: 12, anchorBlockId: 'B1' })
@@ -1841,8 +2122,8 @@ describe('LoreStore 折叠、导航与 UI 状态', () => {
 
     const reloaded = makeStore(adapter)
     await reloaded.load()
-    expect(reloaded.state.ui.widths).toEqual({ nav: 220, list: 300, detail: 348 })
-    expect(reloaded.state.ui.listClosed).toBe(true)
+    expect(reloaded.state.ui.widths).toEqual({ nav: 220, detail: 348 })
+    expect(reloaded.state.ui.detailClosed).toBe(true)
     expect(reloaded.state.ui.treeDirection).toBe('single')
     expect(reloaded.state.ui.treeEdgeStyle).toBe('elbow')
     expect(reloaded.state.ui.positions[DOC_B]).toEqual({ scrollTop: 88, scrollLeft: 12, anchorBlockId: 'B1' })

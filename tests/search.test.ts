@@ -13,6 +13,7 @@ import {
   searchLoreNodes,
 } from '../src/core/search'
 import { indexLoreTree } from '../src/core/tree'
+import { cleanTagInput, collectTagPool } from '../src/core/tags'
 import type { LoreDocument, LoreNode, LoreNodeIndex } from '../src/core/types'
 
 function makeNode(
@@ -37,7 +38,6 @@ function makeNode(
     rawLevel: null,
     images: [],
     tags,
-    weight: null,
     kind: null,
     source: { lineStart: -1, lineEnd: -1, rawLines: [], blankBefore: 0, dirty: false },
     ...extra,
@@ -55,7 +55,31 @@ function makeDoc(docPath: string, nodes: LoreNode[]): LoreDocument {
   } as unknown as LoreDocument
 }
 
+describe('标签候选', () => {
+  it('合并跨文档使用记录、旧节点独有标签和未绑定的标签，常用标签在前', () => {
+    const a = makeDoc('A.md', [makeNode('a', null, 'A', ['城市', '历史'])])
+    const b = makeDoc('B.md', [makeNode('b', null, 'B', ['城市'])])
+    expect(collectTagPool([a, b], ['城市', '人物'])).toEqual([
+      { name: '城市', count: 2 }, { name: '历史', count: 1 }, { name: '人物', count: 0 },
+    ])
+  })
+
+  it('兼容井号和空格，保留超长输入供面板提示', () => {
+    expect(cleanTagInput('   ##  人物   分类  ')).toBe('人物 分类')
+    expect(cleanTagInput('长'.repeat(21))).toHaveLength(21)
+  })
+})
+
 describe('search：查询解析', () => {
+  it('# 筛选完整标签，区分正文、相似名称和带空格的标签', () => {
+    const node = makeNode('x', null, '#地理', ['地理学', 'TESt 组'])
+    expect(matchLoreNode(node, parseLoreQuery('地理')).matched).toBe(true)
+    expect(matchLoreNode(node, parseLoreQuery('#地理')).matched).toBe(false)
+    expect(matchLoreNode(node, parseLoreQuery('  #test   组  '))).toEqual({
+      matched: true, textHit: false, matchedTags: ['TESt 组'], score: 70,
+    })
+  })
+
   it('parseLoreQuery 拆分、去重、小写化与空白归一', () => {
     expect(parseLoreQuery('')).toEqual([])
     expect(parseLoreQuery('   ')).toEqual([])

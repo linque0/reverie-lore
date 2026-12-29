@@ -14,7 +14,6 @@ import type {
   AddNodeInput,
   AddRelationInput,
   CreateLinkedNodeInput,
-  EntryWeight,
   ImageImportInput,
   ImageImportResult,
   ImportMarkdownOptions,
@@ -257,6 +256,8 @@ export interface LoreStoreState {
   canUndo: boolean
   canRedo: boolean
   historyDepth: { undo: number; redo: number }
+  /** 只在恢复历史快照时更新，供工作台同步输入焦点。 */
+  historyTick: number
   conflict: LoreWriteConflict | null
 }
 
@@ -274,7 +275,7 @@ export interface LoreStoreState {
  *   不会隐式回退到当前活动文档（`undo/redo` 的 `docPath` 省略时除外，默认作用于 activeDocPath）。
  * - 所有结构动作（新建/拆分/移动/缩进/升级/删除/合并/复制粘贴/改标题级别）必须满足「可表达树不变式」
  *   （见 CONTRACTS.md 1.4.6 与 tree.ts validateLoreTreeInvariants）：先对候选树校验，不满足则不修改并返回 null/false。
- * - 同步动作只修改内存并排队防抖写回；需要持久块 ID / 文件 IO 的动作（ensureBlockId/setNodeTags/setNodeWeight/
+ * - 同步动作只修改内存并排队防抖写回；需要持久块 ID / 文件 IO 的动作（ensureBlockId/setNodeTags/
  *   setNodeKind/setNodeImageUi/addRelation/insertLink/createLinkedNode/importImage/createDocument/reload/save/
  *   resolveConflict/refreshEmbeds/undo/redo/openNote/openLink）为 async，解析时已完成必要落盘或读取。
  * - 导航类动作（selectDocument/selectNode/openLocation/goBack/goForward）为同步：全部文档已在内存，
@@ -282,6 +283,8 @@ export interface LoreStoreState {
  * - 所有失败均可恢复：不得让响应式状态停留在半更新状态。
  */
 export interface LoreStore {
+  /** 切换视图、文档前同步提交尚在编辑的卡片。返回 false 取消切换。 */
+  beforeNavigate(guard: () => boolean): () => void
   readonly state: LoreStoreState
 
   /* -------------------- 生命周期与持久化 -------------------- */
@@ -316,7 +319,7 @@ export interface LoreStore {
   openLocation(location: LoreLocation, options?: LoreOpenLocationOptions): void
   goBack(): void
   goForward(): void
-  /** 切换三视图（保留当前条目与滚动位置）。 */
+  /** 切换视图（保留当前条目与滚动位置）。 */
   setView(view: LoreViewMode): void
   /** 切换目录范围：'all' 全部设定集 / 'set' 当前设定集。 */
   setScope(scope: 'all' | 'set'): void
@@ -355,8 +358,9 @@ export interface LoreStore {
   setDocumentTitleMode(docPath: string, mode: LoreTitleMode): Promise<boolean>
   /** 读取文档内节点（不存在返回 null）。 */
   getNode(docPath: string, uid: LoreNodeUid): LoreNode | null
-  /** 节点最终生效权重（显式优先，否则标签推导，见 weights.ts resolveEntryWeight）。 */
-  effectiveWeightOf(docPath: string, uid: LoreNodeUid): EntryWeight
+  blockReferences(docPath: string, blockIds: ReadonlySet<string>): Array<{
+    path: string; uid: string; line: number; raw: string
+  }>
   /** 解析 Peek 目标内容（节点/设定集/任意笔记/任意文档局部节点）。 */
   resolvePeek(target: PeekTarget): Promise<LorePeekContent | null>
   /** 链接选择器 / 关系目标搜索：返回设定节点 + 设定集 + 仓库任意 Markdown 笔记候选。 */
@@ -424,8 +428,8 @@ export interface LoreStore {
    * - 原节点是 heading → 新节点插入为该 heading 的**首个子节点**（`# 标题` 后紧跟 `- 内容`）；
    * - 其他非 image 节点 → 紧随其后插入同级兄弟（children 仍归原节点；text 若为根则新节点仍为根级）。
    * 内容归一：bullet/empty 按 trim 后是否为空互转（原节点为空→empty 且 heading=0；新节点 afterMarkdown 为空→empty）；
-   * quote 按行 trim/去空行；text/heading/quote 归一后为空、或 text/bullet 命中行首语法、或原节点为 image → 返回 null（不修改）。
-   * 原节点保留 blockId / 标签 / 权重 / heading（转 empty 时 heading 归 0）/ 子节点；新节点 heading=0。候选树校验失败返回 null。
+   * quote 按行 trim/去空行；text/bullet 命中禁用行首语法、或原节点为 image → 返回 null（不修改）。
+   * 原节点保留批注 / blockId / 标签 / heading（转 empty 时 heading 归 0）/ 子节点；新节点 heading=0。候选树校验失败返回 null。
    */
   splitNode(
     docPath: string,
@@ -438,9 +442,9 @@ export interface LoreStore {
    * 内容归一与校验（内容不变式 I6，见 CONTRACTS.md 1.4.6）：
    * - 所有节点：markdown 不得以可被 `extractBlockId` 识别的 ` ^id` 结尾（块 ID 只经 node.blockId 表达）→ 拒绝；
    * - bullet/empty：trim；trim 为空 → 转为 `empty`（heading 归 0）；非空 → `bullet`；bullet 且 heading=0 时不得以 `#{1,6}\s` 开头；
-   * - quote：按行 trim、丢弃空行后 join('\n')；为空或在归一后包含空行（原输入有空行会被丢弃后仍空）→ 为空则拒绝；
-   * - text：trim；为空、或以 heading/list/quote/image 行首语法开头 → 拒绝（保持原值）；
-   * - heading：trim；为空 → 拒绝；
+   * - quote：按行 trim、丢弃空行后 join('\n')；
+   * - text：trim；以 heading/list/quote/image 行首语法开头 → 拒绝（保持原值）；
+   * - heading：trim。heading、text、quote 清空时保留类型与层级；
    * - image：trim 后必须仍是完整合法的图片写法 → 否则拒绝。
    * 成功时默认 group=`text:${docPath}:${uid}`（1.2 秒合并），更新 blockType/heading/markdown/text/html/images、dirty=true；
    * 不改变 blockId/父子关系；失败不改任何状态。`options.group: null` 表示独立成步。
@@ -451,6 +455,8 @@ export interface LoreStore {
     markdown: string,
     options?: { group?: string | null }
   ): boolean
+  /** 更新节点的纯文本批注。传空串删除批注，独立于正文分组撤销。 */
+  updateNodeAnnotation(docPath: string, uid: LoreNodeUid, annotation: string): boolean
   /**
    * 设置标题级别（返回 boolean，失败不改）：
    * - bullet：0-3 映射 `### ` 前缀；若设为 0 且 markdown 以 `#{1,6}\s` 开头（会被误解析为标题前缀）→ 返回 false；
@@ -509,14 +515,14 @@ export interface LoreStore {
   /**
    * 合并 source 到 target（target 必须紧邻在 source 之前且同级）；source/target 为 heading 或 image 时返回 false。
    * 内容归一：target 按 updateNodeMarkdown 同规则归一 blockType（empty↔bullet、quote 行 trim、text 校验、拒绝非法内容）；
-   * 合并后为空且 target 为 text/quote → 返回 false。
-   * source 的子节点上提为 target 的同级紧随其后；元数据/块 ID/关系合并规则见 CONTRACTS.md 7.7；单步可撤销（group null）。
+   * 子节点保留层级，追加到目标的子节点末尾。可在同一历史步骤内迁移已确认的同篇块引用。
    */
   mergeNodes(
     docPath: string,
     sourceUid: LoreNodeUid,
     targetUid: LoreNodeUid,
-    mergedMarkdown: string
+    mergedMarkdown: string,
+    migrateReferences?: boolean
   ): boolean
   /** 复制子树到内部剪贴板（纯 Markdown，剥离块 ID 与元数据，不删除原节点）。 */
   copySubtree(docPath: string, uid: LoreNodeUid): void
@@ -548,7 +554,7 @@ export interface LoreStore {
   /** 复制子树并插入到 uid 之后（剥离块 ID 与元数据，heading 副本保留为同层级 heading）；候选树校验通过返回新根 uid，否则 null。 */
   duplicateNode(docPath: string, uid: LoreNodeUid): string | null
 
-  /* -------------------- 块 ID、标签、权重、分类 -------------------- */
+  /* -------------------- 块 ID、标签、分类 -------------------- */
 
   /**
    * 确保节点拥有持久块 ID：已有则直接返回；否则生成唯一 `rl-xxxxxx`，追加到行尾并 **等待该文档落盘完成**。
@@ -557,8 +563,6 @@ export interface LoreStore {
   ensureBlockId(docPath: string, uid: LoreNodeUid): Promise<string | null>
   /** 设置节点标签（trim、去重、≤12 个、每个 ≤20 字）；非空时先 ensureBlockId；空数组不删除块 ID。单步可撤销（先 ensureBlockId 落盘，再压快照，undo 保留块 ID 只回退标签）。 */
   setNodeTags(docPath: string, uid: LoreNodeUid, tags: readonly string[]): Promise<boolean>
-  /** 设置显式权重；null = 清除显式覆盖（跟随标签推导）。设置值时先 ensureBlockId；单步可撤销（先 ensureBlockId 再压快照）。 */
-  setNodeWeight(docPath: string, uid: LoreNodeUid, weight: EntryWeight | null): Promise<boolean>
   /** 设置领域分类覆盖；null = 清除覆盖（回退启发式）。设置值时先 ensureBlockId；单步可撤销。 */
   setNodeKind(docPath: string, uid: LoreNodeUid, kind: LoreKindId | null): Promise<boolean>
   /**
@@ -571,10 +575,8 @@ export interface LoreStore {
     imageKey: string,
     ui: LoreImageUi | null
   ): Promise<boolean>
-  /** 在标签池创建标签（已存在则更新权重）；返回是否新增。标签池操作**不可经文档 undo 撤销**（不进历史栈）。 */
-  createTag(name: string, weight?: EntryWeight): Promise<boolean>
-  /** 修改标签池中某标签的权重（不存在则按默认权重创建）。不可经文档 undo 撤销。 */
-  setTagWeight(name: string, weight: EntryWeight): Promise<void>
+  /** 在标签池创建标签（有同名标签时保留原记录）；返回是否新增。标签池操作**不可经文档 undo 撤销**（不进历史栈）。 */
+  createTag(name: string): Promise<boolean>
 
   /* -------------------- 关联关系 -------------------- */
 
@@ -612,6 +614,11 @@ export interface LoreStore {
   ): Promise<{ uid: LoreNodeUid; blockId: string; linkMarkdown: string } | null>
   /** 重新扫描全库双链并刷新 backlinks / activeBacklinks / activeOutgoingLinks。 */
   refreshLinks(): void
+  inspectLinks(docPath: string, uid: string | null): {
+    backlinks: LoreBacklink[]
+    outgoing: LoreOutgoingLink[]
+    relations: LoreRelationView[]
+  }
   /**
    * 解析 `![[target]]` 嵌入目标为可显示资源 URL（同步、只读缓存；未解析返回 null）。
    * 缓存由 load() 预解析、importImage 写入、以及附件 create/delete/rename 事件触发的 refreshEmbeds() 维护。
@@ -648,24 +655,27 @@ export interface LoreStore {
 
   /**
    * 撤销一步（恢复节点树 + 文档相关 meta + 涉及该文档端点的关系；**不恢复 tagMeta**），并排队重写 Markdown / 保存 data.json。
-   * 覆盖范围：结构编辑、文本输入（1.2s 合并）、setNodeTags/setNodeWeight/setNodeKind/setNodeImageUi、
+   * 覆盖范围：结构编辑、文本输入（1.2s 合并）、setNodeTags/setNodeKind/setNodeImageUi、
    * 归属本文件的 addRelation/removeRelation/updateRelation、insertLink/createLinkedNode 等（见 1.8）。
    * 块 ID 不会因 undo 被删除：ensureBlockId 在压快照前完成，快照包含已生成的块 ID。
    * `docPath` 省略时作用于活动文档；显式传入时作用于该文档历史（不切换活动文档）。
    */
   undo(docPath?: string): Promise<boolean>
+  /** 快捷撤销须同时匹配原文档和该文档最后一次操作。 */
+  menuHistory(docPath: string): { canUndo: boolean; canRedo: boolean; revision: number }
   redo(docPath?: string): Promise<boolean>
 
   /* -------------------- UI 列宽 / 视图记忆 / 浮层 -------------------- */
 
   /** 设置列宽（经 clampWidth 夹紧后写入 ui.widths）。 */
-  setPaneWidth(pane: 'nav' | 'list' | 'detail', width: number): void
-  resetPaneWidth(pane: 'nav' | 'list' | 'detail'): void
-  setPaneClosed(pane: 'nav' | 'list' | 'detail', closed: boolean): void
+  setPaneWidth(pane: 'nav' | 'detail', width: number): void
+  resetPaneWidth(pane: 'nav' | 'detail'): void
+  setPaneClosed(pane: 'nav' | 'detail', closed: boolean): void
   setTreeDirection(direction: LoreTreeDirection): void
   setTreeEdgeStyle(style: LoreTreeEdgeStyle): void
   setScrollPosition(docPath: string, position: LoreScrollPosition): void
   setMapViewport(docPath: string, viewport: Partial<LoreMapViewport>): void
+  setOrbitView(docPath: string, view: import('./orbit-state').OrbitState): void
   setLinksOpen(open: boolean): void
   setReferenceTab(tab: LoreUiState['referenceTab']): void
 

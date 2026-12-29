@@ -34,7 +34,7 @@ export const MAX_RELATION_DESCRIPTION_LENGTH = 240
 /** 关系行里对端节点标题 / 反向链接摘录的截断长度。 */
 export const RELATION_TITLE_MAX_LENGTH = 40
 export const BACKLINK_EXCERPT_MAX_LENGTH = 160
-/** 摘要列 / 阅读视图叶子摘要的截断长度。 */
+/** 摘要列叶子摘要的截断长度。 */
 export const SUMMARY_TEXT_MAX_LENGTH = 90
 /** 反向链接来源节点文本截断长度。 */
 export const BACKLINK_SOURCE_MAX_LENGTH = 120

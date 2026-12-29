@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vLabel } from './common/label'
 /**
  * 层级导图画布（TreeMap）。
  *
@@ -6,7 +7,7 @@
  * - 读取 `state.activeDocPath / activeIndex / activeUid / foldedUids / ui.treeDirection / ui.treeEdgeStyle / mapViews`；
  * - 使用 `core/layout` 的 `loreTreeEntriesFromIndex` + `layoutLoreTree` 计算卡片树（工作中心卡片 + 单侧/双侧分支）；
  * - `ResizeObserver` 实测卡片尺寸（只在尺寸变化时更新，避免每帧重排），平移/缩放只改 transform，不触发重新布局；
- * - 滚轮光标锚定缩放、空白处拖拽平移、适应视图、缩放百分比、按层级折叠（`loreFoldedIdsForLevel` / `loreInitialFoldedIds`）、
+ * - 滚轮光标锚定缩放、空白处拖拽平移、适应视图、缩放百分比、按层级折叠（`loreFoldedIdsForLevel`）、
  *   聚焦当前条目（`lorePathIds` 展开祖先 + 居中，或把当前条目提升为中心卡片）；
  * - 卡片内联富文本编辑（格式工具栏：粗/斜/下划线/删除线/文字颜色/底色/清除颜色/清除格式 + `Ctrl+Enter` 完成 / `Esc` 取消），
  *   提交经 `store.updateNodeMarkdown(..., { group: null })` 写回（Markdown 与节点大纲共用同一 store，天然同步）；
@@ -16,11 +17,12 @@
  * - 悬停/选中边高亮；卡片 `v-html` 绑定点击委托（外链只经 `window.open`，双链走 `store.openLink`，未知协议仅提示）。
  *
  * 折叠状态直接读写 store（`ui.folded` 持久化，与节点大纲一致），不在组件内维护第二份可写副本；
- * 仅在「该文档尚无折叠记录且条目 > 40」时用 `loreInitialFoldedIds` 做一次初始折叠（大笔记性能）。
+ * 普通挂载和文档切换不展开选中项的祖先，显式定位由 focusReveal 处理。
  */
 
 import {
   computed,
+  inject,
   nextTick,
   onBeforeUnmount,
   onMounted,
@@ -29,14 +31,17 @@ import {
   watch,
   type ComponentPublicInstance
 } from 'vue'
+import { WORKBENCH } from './workbench'
+import { insideSelection, menuLinkAt } from './common/menu-target'
+import { handleLoreHtmlClick } from './common/link-click'
 import { Notice } from 'obsidian'
+import MapAnnotation from './components/MapAnnotation.vue'
 import { useLoreStore } from './lore-context'
 import { isRevealPending, markRevealConsumed } from './common/reveal-consume'
 import {
   layoutLoreTree,
   loreActiveFoldLevel,
   loreFoldedIdsForLevel,
-  loreInitialFoldedIds,
   loreTreeEntriesFromIndex,
   loreTreeMaxDepth,
   type LoreTreeLayoutEdge,
@@ -45,8 +50,8 @@ import {
   type LoreTreeSize
 } from '../core/layout'
 import { EDITOR_HIGHLIGHT_COLORS, EDITOR_TEXT_COLORS } from '../core/constants'
-import { htmlToMarkdownInline, isSafeExternalUrl } from '../core/inline-markdown'
-import { nodeImageWidth } from '../core/media'
+import { htmlToMarkdownInline } from '../core/inline-markdown'
+import { imageSettings, mapImageWidth, vCardImages } from './common/image-display'
 import { applyLoreMovePlan, planLoreMove } from '../core/move'
 import { lorePathIds, resolveDocumentAppendParent, resolveLastChildTarget, validateLoreTreeInvariants } from '../core/tree'
 import type { LoreMovePatch, LoreNode } from '../core/types'
@@ -62,7 +67,6 @@ const DEFAULT_READABLE_ZOOM = 0.75
 const FOCUS_TARGET_ZOOM = 0.9
 const FIT_PADDING = 48
 const PERSIST_DELAY_MS = 120
-const FOLD_HINT_NODE_COUNT = 40
 
 const textColors = EDITOR_TEXT_COLORS
 const highlightColors = EDITOR_HIGHLIGHT_COLORS
@@ -125,9 +129,60 @@ const docTitle = computed(() => store.state.activeDoc?.title ?? '')
 const canvasEl = ref<HTMLElement | null>(null)
 const hoveredUid = ref('')
 /** 聚焦模式：该节点成为工作中心卡片，其直接子条目作为分支；null = 文档总览。 */
-const focusedUid = ref<string | null>(null)
+const host = inject(WORKBENCH)!
+const focusedUid = computed(() => host.branch.value?.path === docPath.value ? host.branch.value.uid : null)
+const minimap = ref(false)
+const overviewFrame = ref<SVGRectElement | null>(null)
+let previousCamera: { x: number; y: number; zoom: number } | null = null
+function rememberCamera() {
+  previousCamera = { x: panX, y: panY, zoom: zoom.value }
+}
+function goPrevious() {
+  if (!previousCamera) return showCenter()
+  const last = previousCamera
+  rememberCamera()
+  panX = last.x
+  panY = last.y
+  zoom.value = last.zoom
+  applyTransform()
+  afterViewportChange()
+}
+function showCenter() {
+  rememberCamera()
+  const center = layout.value.center
+  centerNode(center)
+  afterViewportChange()
+}
+function onMiniClick(e: MouseEvent) {
+  const svg = e.currentTarget as SVGSVGElement
+  const matrix = svg.getScreenCTM()
+  if (!matrix) return
+  const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse())
+  rememberCamera()
+  centerOn(at.x, at.y)
+  afterViewportChange()
+}
+function updateMini() {
+  const box = overviewFrame.value
+  const canvas = canvasEl.value
+  if (!box || !canvas) return
+  box.setAttribute('x', String(-panX / zoom.value))
+  box.setAttribute('y', String(-panY / zoom.value))
+  box.setAttribute('width', String(canvas.clientWidth / zoom.value))
+  box.setAttribute('height', String(canvas.clientHeight / zoom.value))
+}
+function toggleMini() {
+  minimap.value = !minimap.value
+  void nextTick(updateMini)
+}
+
 const editing = ref<EditState | null>(null)
 const editField = ref<HTMLElement | null>(null)
+let initialHtml = ''
+// 卡片处在 v-for 内，字符串 ref 会产生数组。中心和普通卡片共享唯一活动编辑器。
+function setEditField(el: RefEl) {
+  editField.value = el instanceof HTMLElement ? el : null
+}
 const dropTarget = shallowRef<DropTarget | null>(null)
 const draggingUid = ref('')
 const dragLabel = ref('')
@@ -150,15 +205,13 @@ let foldHintShown = false
 let composing = false
 const nodesEls = new Map<string, HTMLElement>()
 const refSetters = new Map<string, (el: RefEl) => void>()
-/** 已执行过初始折叠判定的文档（每个文档本会话只做一次，避免与用户展开操作打架）。 */
-const initialFoldDone = new Set<string>()
 
 /* ------------------------------ 布局数据 ------------------------------ */
 
 const entries = computed<Map<string, LoreTreeLayoutEntry>>(() => {
   const idx = index.value
   if (!idx) return new Map()
-  return loreTreeEntriesFromIndex(idx, (node) => nodeImageWidth(node))
+  return loreTreeEntriesFromIndex(idx, (node) => mapImageWidth(store, node))
 })
 
 const focusedNode = computed<LoreNode | null>(() => {
@@ -195,7 +248,7 @@ watch(
   () => emit('fold-change', { maxDepth: maxDepth.value, level: foldLevel.value }),
   { immediate: true }
 )
-watch(focusedUid, (uid) => emit('focus-change', { focused: !!uid && !!focusedNode.value, uid: uid ?? null }))
+watch(focusedUid, (uid) => emit('focus-change', { focused: !!uid && !!focusedNode.value, uid: uid ?? null }), { immediate: true })
 
 /* ------------------------------ 小工具 ------------------------------ */
 
@@ -238,6 +291,7 @@ function applyTransform(): void {
   const el = innerEl.value
   if (!el) return
   const z = Math.round((zoom.value || 1) * 1000) / 1000
+  updateMini()
   el.style.transformOrigin = '0 0'
   el.style.transform = `translate(${Math.round(panX)}px, ${Math.round(panY)}px) scale(${z})`
 }
@@ -253,6 +307,7 @@ function schedulePersist(): void {
 function persistCurrent(): void {
   const path = docPath.value
   if (!path) return
+  if (focusedUid.value) return
   store.setMapViewport(path, { zoom: zoom.value, panX, panY })
 }
 
@@ -262,7 +317,7 @@ function afterViewportChange(): void {
 }
 
 function loadViewport(path: string | null): void {
-  const saved = path ? store.state.ui.mapViews[path] : undefined
+  const saved = path && !focusedUid.value ? store.state.ui.mapViews[path] : undefined
   if (saved && typeof saved.zoom === 'number' && saved.zoom > 0) {
     zoom.value = clampZoom(saved.zoom)
     panX = Math.round(saved.panX || 0)
@@ -338,6 +393,7 @@ function zoomOut(): void {
 }
 
 function zoomReset(): void {
+  rememberCamera()
   zoom.value = 1
   anchorCamera()
   applyTransform()
@@ -364,6 +420,7 @@ function computeFit(
 
 /** 适应视图（工具栏「适应视图」）：完整容纳当前布局范围；过小时提示改用折叠/聚焦。 */
 function fitAll(): void {
+  rememberCamera()
   const fit = computeFit(layout.value.bounds, 1.2)
   if (!fit) return
   zoom.value = fit.zoom
@@ -414,7 +471,8 @@ function openPath(uid: string | null): void {
   if (!path || !idx || !uid) return
   if (!idx.byId.has(uid)) return
   const ids = lorePathIds(idx, uid)
-  for (const ancestor of ids.slice(0, -1)) {
+  const start = focusedUid.value ? ids.indexOf(focusedUid.value) + 1 : 0
+  for (const ancestor of ids.slice(start, -1)) {
     if (foldedSet.value.has(ancestor)) store.setFold(path, ancestor, false)
   }
 }
@@ -462,25 +520,6 @@ function applyFoldLevel(level: number): void {
   })
 }
 
-/** 大笔记初始折叠：仅在该文档没有任何折叠记录时应用一次 `loreInitialFoldedIds`。 */
-function maybeApplyInitialFold(): void {
-  const path = docPath.value
-  const idx = index.value
-  if (!path || !idx) return
-  if (initialFoldDone.has(path)) return
-  initialFoldDone.add(path)
-  if (idx.live.length <= FOLD_HINT_NODE_COUNT) return
-  const existing = store.state.foldedByDoc[path]
-  if (existing && existing.size > 0) return
-  const rootIds = idx.roots.map((root) => root.uid)
-  const kids = (uid: string): string[] => (idx.children.get(uid) ?? []).map((child) => child.uid)
-  const initial = loreInitialFoldedIds(rootIds, kids, { activeId: activeUid.value })
-  if (!initial.size) return
-  for (const uid of initial) {
-    if (kids(uid).length > 0) store.setFold(path, uid, true)
-  }
-}
-
 /* ------------------------------ 聚焦 ------------------------------ */
 
 /** 聚焦当前条目：当前条目提升为工作中心卡片，其直接子条目作为分支。 */
@@ -490,38 +529,32 @@ function focusActive(): void {
   if (!uid || !path || !index.value?.byId.has(uid)) return
   if (editing.value) finishEdit('commit')
   cancelDrag()
-  focusedUid.value = uid
-  void nextTick(() => {
-    if (!focusedNode.value) return
-    measureAll()
-    if (zoom.value < 0.75) zoom.value = FOCUS_TARGET_ZOOM
-    const center = layout.value.center
-    centerOn(center.x + center.width / 2, center.y + center.height / 2)
-    pendingFrame = false
-    afterViewportChange()
-  })
+  host.enterBranch(path, uid)
 }
 
 function exitFocus(): void {
   if (!focusedUid.value) return
   if (editing.value) finishEdit('commit')
   cancelDrag()
-  focusedUid.value = null
-  openPath(activeUid.value)
+  host.leaveBranch()
+}
+
+watch(focusedUid, () => {
+  // 离开分支时恢复原来的折叠层级，仅显式定位时展开路径。
   void nextTick(() => {
     measureAll()
     frameTree()
   })
-}
+})
 
-/** 响应 `store.state.revealTick`（来自目录树 / 详情 / 「在条目中定位」）：展开祖先并居中当前条目。 */
+/** 响应 `store.state.revealTick`（来自目录树 / Peek / 历史返回 / 「在条目中定位」）：展开祖先并居中当前条目。 */
 async function focusReveal(): Promise<void> {
   const uid = activeUid.value
   if (!uid || !docPath.value || !index.value?.byId.has(uid)) return
   if (editing.value && editing.value.uid !== uid) finishEdit('commit')
   if (focusedUid.value) {
     const pathIds = lorePathIds(index.value, uid)
-    if (!pathIds.includes(focusedUid.value)) focusedUid.value = null
+    if (!pathIds.includes(focusedUid.value)) host.clearBranch()
   }
   openPath(uid)
   await nextTick()
@@ -583,12 +616,23 @@ function measureAll(): void {
   if (next) sizes.value = next
 }
 
+let lastCanvas: { w: number; h: number } | null = null
 function onResize(list: ResizeObserverEntry[]): void {
   let next: Map<string, LoreTreeSize> | null = null
   let canvasResized = false
   for (const entry of list) {
     const target = entry.target as HTMLElement
     if (target === canvasEl.value) {
+      const { clientWidth: w, clientHeight: h } = target
+      if (!w || !h) continue
+      // 展开侧栏、切换专注或调整分屏时保留画布中心，不改变用户的缩放。
+      if (lastCanvas && !pendingFrame) {
+        panX += (w - lastCanvas.w) / 2
+        panY += (h - lastCanvas.h) / 2
+        applyTransform()
+        afterViewportChange()
+      }
+      lastCanvas = { w, h }
       canvasResized = true
       continue
     }
@@ -843,50 +887,11 @@ function cancelDrag(): void {
 
 /* ------------------------------ 卡片内容点击委托（外链 / 双链） ------------------------------ */
 
-/**
- * 处理 `v-html` 卡片内的链接点击（等价 `common/link-click.ts::handleLoreHtmlClick` 的行为，
- * 因本轮只允许改动 map 三文件而内联实现）：
- * - `a.rl-external-link` → 仅 `isSafeExternalUrl` 时 `window.open(..., 'noopener,noreferrer')`；
- * - `span.rl-link[data-rl-link]` 且 `data-md` 以 `[[` 开头 → `store.openLink`；
- * - `is-unsupported` / 非安全 URL → 仅提示，不打开。
- */
-function handleHtmlClick(event: MouseEvent, root: HTMLElement, path: string): boolean {
-  const target = event.target as HTMLElement | null
-  if (!target || typeof target.closest !== 'function') return false
-  const anchor = target.closest('a.rl-external-link') as HTMLAnchorElement | null
-  if (anchor && root.contains(anchor)) {
-    event.preventDefault()
-    event.stopPropagation()
-    const href = anchor.getAttribute('href') ?? ''
-    if (isSafeExternalUrl(href)) window.open(href, '_blank', 'noopener,noreferrer')
-    else new Notice(`不支持该链接协议：${href}`)
-    return true
-  }
-  const span = target.closest('span.rl-link[data-rl-link]') as HTMLElement | null
-  if (span && root.contains(span)) {
-    event.preventDefault()
-    event.stopPropagation()
-    const md = span.getAttribute('data-md') ?? ''
-    if (md.startsWith('[[')) {
-      void store.openLink(md, path)
-      return true
-    }
-    const url = (md.match(/\]\(([^)\s]+)\)$/) ?? [])[1] ?? ''
-    if (!span.classList.contains('is-unsupported') && url && isSafeExternalUrl(url)) {
-      window.open(url, '_blank', 'noopener,noreferrer')
-    } else {
-      new Notice(`不支持该链接协议：${url || md || '未知目标'}`)
-    }
-    return true
-  }
-  return false
-}
-
 function onCardHtmlClick(event: MouseEvent): void {
   const path = docPath.value
   const root = event.currentTarget as HTMLElement | null
   if (!path || !root) return
-  handleHtmlClick(event, root, path)
+  handleLoreHtmlClick(event, path, store)
 }
 
 /* ------------------------------ 选择 / 右键菜单 ------------------------------ */
@@ -903,25 +908,41 @@ function onCenterClick(): void {
   if (focusedUid.value) selectCard(focusedUid.value)
 }
 
+function openCardSelection(event: MouseEvent, docPath: string): boolean {
+  const field = editField.value
+  if (!editing.value || !field || !field.contains(event.target as Node)) return false
+  const sel = field.ownerDocument.getSelection()
+  const range = sel?.rangeCount ? sel.getRangeAt(0) : null
+  if (!range || !insideSelection(range, field, event.clientX, event.clientY)) return false
+  const uid = editing.value.uid
+  store.openContextMenu({
+    x: event.clientX, y: event.clientY,
+    target: { anchor: 'editor', viewId: host.id, docPath, nodeUid: uid, selectedUids: [uid] },
+  })
+  return true
+}
+
 function onNodeContextMenu(node: LoreTreeLayoutNode, event: MouseEvent): void {
   const path = docPath.value
   if (!path) return
+  if (composing || openCardSelection(event, path) || !finishEdit('commit')) return
   selectCard(node.id)
   store.openContextMenu({
     x: event.clientX,
     y: event.clientY,
-    target: { anchor: 'map-card', docPath: path, nodeUid: node.id, selectedUids: [node.id] }
+    target: { anchor: 'map-card', viewId: host.id, link: menuLinkAt(event), docPath: path, nodeUid: node.id, selectedUids: [node.id] }
   })
 }
 
 function onCenterContextMenu(event: MouseEvent): void {
   const path = docPath.value
   if (!path) return
+  if (composing || openCardSelection(event, path) || !finishEdit('commit')) return
   const uid = focusedUid.value
   store.openContextMenu({
     x: event.clientX,
     y: event.clientY,
-    target: { anchor: 'map-card', docPath: path, nodeUid: uid, selectedUids: uid ? [uid] : [] }
+    target: { anchor: 'map-card', viewId: host.id, link: menuLinkAt(event), docPath: path, nodeUid: uid, selectedUids: uid ? [uid] : [] }
   })
 }
 
@@ -969,6 +990,7 @@ function startEdit(uid: string, target: 'node' | 'center', event?: MouseEvent): 
     const field = editField.value
     if (!field) return
     field.innerHTML = nodeOf(uid)?.html ?? ''
+    initialHtml = field.innerHTML
     field.focus({ preventScroll: true })
     placeCaret(field, point)
     measureAll()
@@ -977,14 +999,18 @@ function startEdit(uid: string, target: 'node' | 'center', event?: MouseEvent): 
 
 /**
  * 结束编辑：commit = 序列化为行内 Markdown 并经 `store.updateNodeMarkdown(..., { group: null })` 写回；
- * cancel = 丢弃 DOM 修改。返回 false 表示 store 拒绝了内容（已恢复原内容、保持编辑态供修正）。
+ * cancel = 丢弃 DOM 修改。校验失败时保留草稿并阻止导航，供用户继续修正。
  */
 function finishEdit(reason: 'commit' | 'cancel'): boolean {
   const current = editing.value
   if (!current) return true
   const path = docPath.value
   const node = nodeOf(current.uid)
-  if (reason === 'commit' && path && node && editField.value) {
+  if (reason === 'commit' && composing) {
+    new Notice('请先完成输入法选字')
+    return false
+  }
+  if (reason === 'commit' && path && node && editField.value && editField.value.innerHTML !== initialHtml) {
     const field = editField.value
     // 先归一 execCommand 产物（<font> → <span style>、嵌套颜色 span 展平），再交给行内 Markdown 序列化器：
     // htmlToMarkdownInline 自行处理白名单标签 / 原子 data-md 转义，无需先经 sanitizeInlineHtml（后者会剥离 <div>/<strike> 等编辑中间态）。
@@ -994,8 +1020,7 @@ function finishEdit(reason: 'commit' | 'cancel'): boolean {
     if (markdown !== node.markdown) {
       const ok = store.updateNodeMarkdown(path, current.uid, markdown, { group: null })
       if (!ok) {
-        new Notice('该内容在当前条目类型下无法保存，已恢复为原内容')
-        field.innerHTML = node.html
+        new Notice('内容无法保存，请修改后再切换，或按 Esc 取消编辑')
         field.focus({ preventScroll: true })
         placeCaret(field, null)
         return false
@@ -1057,7 +1082,7 @@ function onEditorClick(event: MouseEvent): void {
   const path = docPath.value
   const root = editField.value
   if (!path || !root) return
-  if (handleHtmlClick(event, root, path)) {
+  if (handleLoreHtmlClick(event, path, store)) {
     // 原子链接/外链点击后保持编辑焦点
     root.focus({ preventScroll: true })
   }
@@ -1222,8 +1247,11 @@ function onDocPointerDown(event: PointerEvent): void {
   if (!editing.value) return
   const target = event.target as HTMLElement | null
   if (!target) return
-  if (target.closest('.rl-tm-dock, .rl-tm-editor, .rl-tm-input')) return
-  finishEdit('commit')
+  if (target.closest('.rl-tm-dock, .rl-tm-editor, .rl-tm-input, .rl-menu-host')) return
+  if (!finishEdit('commit')) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
 }
 
 function onWindowKeydown(event: KeyboardEvent): void {
@@ -1291,12 +1319,14 @@ function nodeClasses(node: LoreTreeLayoutNode): Record<string, boolean> {
   }
 }
 
+const activePathIds = computed(() => new Set(store.state.activePath.map(node => node.uid)))
+
 function edgeClass(edge: LoreTreeLayoutEdge): Record<string, boolean> {
   const active = activeUid.value
   const hover = hoveredUid.value
   return {
     'is-root-edge': edge.depth === 0,
-    'is-active': !!active && (edge.id === active || edge.parentId === active),
+    'is-active': !!active && (activePathIds.value.has(edge.id) || edge.parentId === active),
     'is-hovered': !!hover && (edge.id === hover || edge.parentId === hover)
   }
 }
@@ -1326,18 +1356,14 @@ watch(
     if (next === prev) return
     if (editing.value) finishEdit('cancel')
     cancelDrag()
-    focusedUid.value = null
+    previousCamera = null
     hoveredUid.value = ''
     sizes.value = new Map()
     loadViewport(next)
     emit('focus-change', { focused: false, uid: null })
     void nextTick(() => {
-      maybeApplyInitialFold()
-      openPath(activeUid.value)
-      void nextTick(() => {
-        measureAll()
-        if (pendingFrame) frameTree()
-      })
+      measureAll()
+      if (pendingFrame) frameTree()
     })
   },
   { flush: 'post' }
@@ -1361,7 +1387,7 @@ watch(entries, (current) => {
 
 watch([focusedUid, index], () => {
   if (focusedUid.value && !index.value?.byId.has(focusedUid.value)) {
-    focusedUid.value = null
+    host.clearBranch()
   }
   if (editing.value && !index.value?.byId.has(editing.value.uid)) {
     editing.value = null
@@ -1389,6 +1415,7 @@ watch(
 )
 
 onMounted(() => {
+  host.editMapNode = uid => startEdit(uid, uid === focusedUid.value ? 'center' : 'node')
   window.addEventListener('keydown', onWindowKeydown, true)
   document.addEventListener('pointerdown', onDocPointerDown, true)
   observer = new ResizeObserver(onResize)
@@ -1401,18 +1428,26 @@ onMounted(() => {
   const hadPendingReveal = store.state.view === 'map' && isRevealPending(store)
   if (hadPendingReveal) markRevealConsumed(store)
   loadViewport(docPath.value)
-  maybeApplyInitialFold()
-  openPath(activeUid.value)
   void nextTick(() => {
     measureAll()
     void nextTick(() => {
-      if (hadPendingReveal) void focusReveal()
-      else if (pendingFrame) frameTree()
+      const hits = store.state.searchResult.hitIds[docPath.value ?? '']
+      const hit = hits?.size && layout.value.nodes.find(n => hits.has(n.id))
+      if (hadPendingReveal || (activeUid.value && hits?.has(activeUid.value))) void focusReveal()
+      else if (hit) {
+        centerNode(hit)
+        pendingFrame = false
+        afterViewportChange()
+      } else if (pendingFrame) frameTree()
     })
   })
 })
 
+const stopGuard = store.beforeNavigate(() => finishEdit('commit'))
 onBeforeUnmount(() => {
+  stopGuard()
+  if (editing.value) finishEdit('commit')
+  host.editMapNode = null
   window.removeEventListener('keydown', onWindowKeydown, true)
   document.removeEventListener('pointerdown', onDocPointerDown, true)
   cancelDrag()
@@ -1427,7 +1462,7 @@ onBeforeUnmount(() => {
   refSetters.clear()
 })
 
-defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, applyFoldLevel })
+defineExpose({ toggleMini, goPrevious, showCenter, zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, applyFoldLevel })
 </script>
 
 <template>
@@ -1436,7 +1471,7 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
     class="rl-tm rl-tm-canvas"
     :class="{ 'is-panning': panning, 'is-editing': !!editing }"
     tabindex="-1"
-    aria-label="层级导图画布"
+    v-label="'层级导图画布'"
     @pointerdown="onCanvasPointerDown"
     @pointermove="onCanvasPointerMove"
     @pointerup="onCanvasPointerUp"
@@ -1446,11 +1481,11 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
   >
     <!-- 内联编辑格式工具栏（固定在画布顶部） -->
     <div v-if="editing" class="rl-tm-dock" @pointerdown.stop @mousedown.prevent>
-      <div class="rl-tm-dock__bar" role="toolbar" aria-label="导图条目编辑">
-        <button class="rl-tm-tool is-bold" type="button" title="加粗（Ctrl+B）" aria-label="加粗" @click="formatInline('bold')">B</button>
-        <button class="rl-tm-tool is-italic" type="button" title="斜体（Ctrl+I）" aria-label="斜体" @click="formatInline('italic')">I</button>
-        <button class="rl-tm-tool is-underline" type="button" title="下划线（Ctrl+U）" aria-label="下划线" @click="formatInline('underline')">U</button>
-        <button class="rl-tm-tool is-strike" type="button" title="删除线" aria-label="删除线" @click="formatInline('strikeThrough')">S</button>
+      <div class="rl-tm-dock__bar" role="toolbar" v-label="'导图条目编辑'">
+        <button class="rl-tm-tool is-bold" type="button" aria-description="加粗（Ctrl+B）" v-label="'加粗'" @click="formatInline('bold')">B</button>
+        <button class="rl-tm-tool is-italic" type="button" aria-description="斜体（Ctrl+I）" v-label="'斜体'" @click="formatInline('italic')">I</button>
+        <button class="rl-tm-tool is-underline" type="button" aria-description="下划线（Ctrl+U）" v-label="'下划线'" @click="formatInline('underline')">U</button>
+        <button class="rl-tm-tool is-strike" type="button" v-label="'删除线'" @click="formatInline('strikeThrough')">S</button>
         <i class="rl-tm-dock__sep" />
         <span class="rl-tm-dock__label">文字</span>
         <button
@@ -1458,8 +1493,8 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
           :key="`t-${color}`"
           class="rl-tm-swatch"
           type="button"
-          :title="`文字颜色 ${color}`"
-          :aria-label="`文字颜色 ${color}`"
+
+          v-label="`文字颜色 ${color}`"
           @click="applyEditorColor('color', color)"
         >
           <span :style="{ color }">A</span>
@@ -1471,17 +1506,17 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
           :key="`h-${color}`"
           class="rl-tm-swatch is-bg"
           type="button"
-          :title="`底色 ${color}`"
-          :aria-label="`底色 ${color}`"
+
+          v-label="`底色 ${color}`"
           :style="{ background: color }"
           @click="applyEditorColor('background-color', color)"
         />
         <i class="rl-tm-dock__sep" />
-        <button class="rl-tm-tool" type="button" title="清除文字颜色与底色（无选区时作用于整张卡片）" @click="clearEditorColor(['color', 'background-color'])">清除颜色</button>
-        <button class="rl-tm-tool" type="button" title="清除全部行内格式（无选区时作用于整张卡片）" @click="clearEditorFormat()">清除格式</button>
+        <button class="rl-tm-tool" type="button" aria-description="清除文字颜色与底色（无选区时作用于整张卡片）" @click="clearEditorColor(['color', 'background-color'])">清除颜色</button>
+        <button class="rl-tm-tool" type="button" aria-description="清除全部行内格式（无选区时作用于整张卡片）" @click="clearEditorFormat()">清除格式</button>
         <i class="rl-tm-dock__sep" />
-        <button class="rl-tm-tool is-primary" type="button" title="完成编辑（Ctrl+Enter）" @click="finishEdit('commit')">完成</button>
-        <button class="rl-tm-tool" type="button" title="取消编辑（Esc）" @click="finishEdit('cancel')">取消</button>
+        <button class="rl-tm-tool is-primary" type="button" aria-description="完成编辑（Ctrl+Enter）" @click="finishEdit('commit')">完成</button>
+        <button class="rl-tm-tool" type="button" aria-description="取消编辑（Esc）" @click="finishEdit('cancel')">取消</button>
       </div>
     </div>
 
@@ -1533,7 +1568,7 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
             <button
               class="rl-tm-center__exit"
               type="button"
-              title="退出聚焦，回到设定集总览"
+              aria-description="退出聚焦，回到设定集总览"
               @click.stop="exitFocus"
               @pointerdown.stop
             >退出聚焦</button>
@@ -1541,11 +1576,11 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
           <template v-if="editing?.target === 'center' && editing.uid === focusedNode.uid">
             <div class="rl-tm-editor">
               <div
-                ref="editField"
-                class="rl-tm-input"
+                :ref="setEditField"
+                class="rl-tm-input" :data-editor-uid="editing.uid"
                 contenteditable="true"
                 role="textbox"
-                aria-label="编辑设定条目"
+                v-label="'编辑设定条目'"
                 aria-multiline="true"
                 spellcheck="false"
                 @compositionstart="composing = true"
@@ -1560,7 +1595,8 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
           </template>
           <template v-else>
             <div v-if="centerIsEmpty" class="rl-tm-content is-placeholder">（空节点）</div>
-            <div v-else class="rl-tm-content" v-html="focusedNode.html" @click="onCardHtmlClick" />
+            <div v-else class="rl-tm-content" v-card-images="imageSettings(store, focusedNode)" v-html="focusedNode.html" @click="onCardHtmlClick" />
+            <MapAnnotation v-if="focusedNode.annotation" :text="focusedNode.annotation" />
           </template>
         </template>
         <template v-else>
@@ -1601,11 +1637,11 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
         <template v-if="editing?.uid === node.id && editing.target === 'node'">
           <div class="rl-tm-editor">
             <div
-              ref="editField"
-              class="rl-tm-input"
+              :ref="setEditField"
+              class="rl-tm-input" :data-editor-uid="editing.uid"
               contenteditable="true"
               role="textbox"
-              aria-label="编辑设定条目"
+              v-label="'编辑设定条目'"
               aria-multiline="true"
               spellcheck="false"
               @compositionstart="composing = true"
@@ -1620,7 +1656,8 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
         </template>
         <template v-else>
           <div v-if="isEmptyCard(node.id)" class="rl-tm-content is-placeholder">（空节点）</div>
-          <div v-else class="rl-tm-content" v-html="htmlOf(node.id)" @click="onCardHtmlClick" />
+          <div v-else class="rl-tm-content" v-card-images="imageSettings(store, nodeOf(node.id))" v-html="htmlOf(node.id)" @click="onCardHtmlClick" />
+          <MapAnnotation v-if="nodeOf(node.id)?.annotation" :text="nodeOf(node.id)?.annotation ?? ''" />
         </template>
 
         <button
@@ -1629,7 +1666,7 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
           :class="{ 'is-collapsed': node.collapsed }"
           type="button"
           :aria-expanded="!node.collapsed"
-          :title="node.collapsed ? `展开 ${node.childCount} 项` : `收起 ${node.childCount} 项`"
+          v-label="node.collapsed ? `展开 ${node.childCount} 项` : `收起 ${node.childCount} 项`"
           @pointerdown.stop
           @click.stop="toggleFold(node.id)"
           @dblclick.stop
@@ -1639,8 +1676,8 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
           v-if="!(editing?.uid === node.id && editing.target === 'node')"
           class="rl-tm-handle"
           type="button"
-          title="拖动条目（前 / 后 / 内部重挂）"
-          aria-label="拖动条目"
+          aria-description="拖动条目（前 / 后 / 内部重挂）"
+          v-label="'拖动条目'"
           @pointerdown.stop.prevent="startDrag(node, $event)"
           @pointermove="onDragMove"
           @pointerup="endDrag($event, true)"
@@ -1652,6 +1689,16 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
       </div>
     </div>
 
+    <svg v-if="minimap" class="rl-tm-mini" role="img" v-label="'缩略图，点击移动画布'"
+      :viewBox="[layout.bounds.x, layout.bounds.y, layout.bounds.w, layout.bounds.h].join(' ')"
+      @pointerdown.stop @click.stop="onMiniClick" @wheel.stop>
+      <path v-for="edge in layout.edges" :key="'l' + edge.id" :d="edge.d" fill="none"
+        stroke="var(--rl-ink-muted)" vector-effect="non-scaling-stroke" opacity=".45" />
+      <rect v-for="n in layout.nodes" :key="n.id" :x="n.x" :y="n.y" :width="n.width" :height="n.height"
+        :fill="activePathIds.has(n.id) ? 'var(--rl-accent)' : 'var(--rl-ink-muted)'" rx="4" />
+      <rect :x="layout.center.x" :y="layout.center.y" :width="layout.center.width" :height="layout.center.height" fill="var(--rl-accent)" />
+      <rect ref="overviewFrame" stroke="var(--text-accent)" fill="var(--rl-accent-soft)" vector-effect="non-scaling-stroke" stroke-width="1.5" />
+    </svg>
     <p v-if="emptyText" class="rl-tm-empty" role="status">{{ emptyText }}</p>
 
     <!-- 拖拽标签（Teleport 到 body，根节点带 rl-root rl-portal 以继承主题变量） -->
@@ -1681,10 +1728,10 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
   background-color: var(--rl-bg, var(--background-primary, #ffffff));
   background-image: radial-gradient(
     circle at 1px 1px,
-    color-mix(in srgb, var(--rl-text-faint, #888888) 26%, transparent) 1px,
+    color-mix(in srgb, var(--rl-text-faint, #888888) 19%, transparent) 1px,
     transparent 0
   );
-  background-size: 22px 22px;
+  background-size: 24px 24px;
 }
 .rl-tm.is-panning {
   cursor: grabbing;
@@ -1739,7 +1786,8 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
   box-sizing: border-box;
   border: 1px solid transparent;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--rl-bg, #ffffff) 86%, var(--rl-text, #222222) 3%);
+  background: var(--rl-paper);
+  border-color: var(--rl-hairline);
   color: var(--rl-text, var(--text-normal, #222222));
   outline: none;
   cursor: default;
@@ -1820,6 +1868,12 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
+}
+.rl-tm-content.has-hidden-image::after {
+  content: '图片已隐藏';
+  display: block;
+  color: var(--text-muted);
+  font: var(--font-ui-smaller) var(--font-interface);
 }
 .rl-tm-content :deep(img),
 .rl-tm-content :deep(img.rl-image) {
@@ -2215,4 +2269,13 @@ defineExpose({ zoomIn, zoomOut, zoomReset, fitAll, focusActive, exitFocus, apply
     transition: none;
   }
 }
+.rl-tm-mini {
+  position: absolute; z-index: 5; inset: auto auto 12px 12px; width: min(174px, 35%); height: min(112px, 28%);
+  background: var(--rl-paper); border: 1px solid var(--rl-border-strong); border-radius: var(--rl-radius-m);
+  padding: 7px; box-shadow: var(--rl-shadow); cursor: crosshair;
+}
+.rl-tm-node:not(.is-root, .is-active, .is-selected, .is-editing, :hover) { border-color: var(--rl-hairline); box-shadow: none }
+.rl-tm-node.is-root .rl-tm-content, .rl-tm-center__title { font-family: var(--rl-heading-font); font-weight: 600 }
+.rl-tm-edge:not(.is-root-edge, .is-active, .is-hovered) { opacity: .58 }
+.rl-tm-node.is-active { box-shadow: var(--rl-focus-ring) }
 </style>

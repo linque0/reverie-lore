@@ -32,7 +32,7 @@ function baseData(): LorePluginData {
         [`${DOC_A}#lingneng`]: { tags: ['能力'] },
         [`${DOC_B}#rl-bbbbbb`]: { tags: ['乙标签'] },
       },
-      tagMeta: { 能力: { weight: 'key', createdAt: 100 } },
+      tagMeta: { 能力: { createdAt: 100 } },
       relations: [
         {
           id: 'rel_00000001',
@@ -67,9 +67,8 @@ function baseData(): LorePluginData {
       scope: 'all',
       navFold: [DOC_B, `${DOC_A}#b:lingneng`],
       folded: { [DOC_A]: ['b:lingneng'] },
-      widths: { nav: 220, list: 300, detail: 348 },
+      widths: { nav: 220, detail: 348 },
       navClosed: false,
-      listClosed: false,
       detailClosed: false,
       treeDirection: 'single',
       treeEdgeStyle: 'elbow',
